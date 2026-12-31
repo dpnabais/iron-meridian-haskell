@@ -3,12 +3,9 @@ module Iron.Rules.Bot (botStep) where
 
 import Control.Monad
 import Control.Monad.State.Strict
-import Data.Array.Unboxed
 import Data.Foldable
-import qualified Data.Sequence as Seq
 import Iron.Base.Maths
 import Iron.Base.Rng
-import Iron.Draw.Art (ShipSprite (STurret))
 import Iron.Rules.Air
 import Iron.Rules.Data
 import Iron.Rules.Game
@@ -34,7 +31,7 @@ menus :: Mode -> Campaign ()
 menus mode = case mode of
   MWon -> stop
   MLost -> stop
-  MTitle -> gets gBot >>= \b -> startCampaign (b - 1)
+  MTitle -> gets gBot >>= mapM_ startCampaign
   MReport -> afterReport
   MBrief -> do
     g <- get
@@ -55,21 +52,22 @@ plan = do
   forM_ mercIds $ \m -> do
     g <- get
     when (teamSize g < 6 && mState (merc g m) == ForHire && (gCash g > pay m * 6 || teamSize g == 0)) $ void (hire m)
-  let upgrade kind limit level raise = do
+  let improve part limit = do
         g <- get
-        when (gCash g > limit && level (gShip g) < 5) $ buy (upCost kind (level (gShip g))) (onShip raise)
-  upgrade 0 4000 pGunLv (\p -> p {pGunLv = pGunLv p + 1})
-  upgrade 3 5000 pArmor (\p -> p {pArmor = pArmor p + 1})
-  upgrade 1 5000 pShield (\p -> p {pShield = pShield p + 1})
+        let level = systemLevel part (gShip g)
+        when (gCash g > limit && level < 5) $ buy (upgradeCost part level) (onShip (upgrade part))
+  improve GunPower 4000
+  improve Plating 5000
+  improve Shielding 5000
   forM_ mercIds $ \m -> do
     working <- gets ((== Hired) . mState . (`merc` m))
     when working $ do
       g <- get
       let worn = mArmor (merc g m)
       when (gCash g > 4000 && worn < 3) $ buy (armorCost worn) (onMerc m (\q -> q {mArmor = mArmor q + 1}))
-      forM_ [0 .. weaponCount - 1] $ \w -> do
+      forM_ every $ \w -> do
         h <- get
-        when (Seq.index (gGuns h) w > 0 && w > mWpn (merc h m)) $ equip m w
+        when (spare h w > 0 && w > mWpn (merc h m)) $ equip m w
   -- gather, rest, then strike the weakest neighbour closest to the capital
   g <- get
   let team = [m | m <- toList (gMercs g), mState m == Hired]
@@ -84,22 +82,22 @@ plan = do
         else do
           scored <- forM (neighbours at') $ \n -> do
             r <- state $ \s -> let (x, r) = belowR 12 (gRng s) in (x, s {gRng = r})
-            let d = abs (n `rem` 8 - capital `rem` 8) + abs (n `quot` 8 - capital `quot` 8)
+            let d = (let ((x, y), (cx, cy)) = (sectorXY n, sectorXY capital) in abs (x - cx) + abs (y - cy))
             pure (0 - d * 10 + r - (if sOurs (sector h n) then 8 else 0), n)
-          march at' (snd (foldl' (\b s -> if fst s > fst b then s else b) (-9999, -1) scored))
+          mapM_ (march at' . snd) (foldl' (\b s -> if maybe True ((fst s >) . fst) b then Just s else b) Nothing scored)
 
 -- | Scores nine candidate moves by how close bullets and foes will come.
 fly :: Air -> Input
-fly a = inputFromKeys (listArray (0, 63) (map key [0 .. 63]))
+fly a = inputFrom key (0, 0) 0
   where
     key k
-      | k == kLeft = fromEnum (bx < 0)
-      | k == kRight = fromEnum (bx > 0)
-      | k == kUp = fromEnum (by < 0)
-      | k == kDown = fromEnum (by > 0)
-      | k == kSpace = 1
-      | k == letter 'B' && aHull a * 3 < aMaxHull a && aBombs a > 0 && aT a `rem` 200 == 0 = 3
-      | otherwise = 0
+      | k == kLeft && bx < 0 = Held
+      | k == kRight && bx > 0 = Held
+      | k == kUp && by < 0 = Held
+      | k == kDown && by > 0 = Held
+      | k == kSpace = Held
+      | k == letter 'B' && aHull a * 3 < aMaxHull a && aBombs a > 0 && aT a `rem` 200 == 0 = Pressed
+      | otherwise = Up
     goal = foldl' (\g f -> if fY f > 0 && fY f < aY a - 30 then fX f else g) 224 (aFoes a)
     (_, (bx, by)) = foldl' (\b s -> if fst s > fst b then s else b) (-1.0e9, (0, 0)) [(score dx dy, (dx, dy)) | dy <- [-1, 0, 1], dx <- [-1, 0, 1]]
     score :: Int -> Int -> Float
@@ -109,13 +107,13 @@ fly a = inputFromKeys (listArray (0, 63) (map key [0 .. 63]))
         y = min (max (aY a + i2f dy * 18) 200) 330
         open = 0 - abs (x - goal) * 0.25 - abs (y - 296) * 0.2
         shots q s = foldl' (\p t -> if abs (hX s + hVx s * t - x) < 18 && abs (hY s + hVy s * t - y) < 20 then p - 120 else p) q [4, 9, 15]
-        crowd q = foldl' (\p f -> if abs (fX f - x) < fR f + 24 && abs (fY f - y) < 50 && fK f /= STurret then p - 90 else p) q (aFoes a)
+        crowd q = foldl' (\p f -> if abs (fX f - x) < fR f + 24 && abs (fY f - y) < 50 && fK f /= Turret then p - 90 else p) q (aFoes a)
 
 fight :: Campaign ()
 fight = do
   g <- get
   let t = gTac g
-  when (tTurn t == Mercs && tDone t == Fighting && tMover t < 0 && tWait t <= 0 && tSel t >= 0) $
+  when (tTurn t == Mercs && tDone t == Fighting && tMover t == Nothing && tWait t <= 0 && tSel t /= Nothing) $
     if gBotWait g > 40000
       then put g {gBotWait = 0} >> retreat
       else onTac botAct

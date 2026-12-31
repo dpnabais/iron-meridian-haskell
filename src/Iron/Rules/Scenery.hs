@@ -9,6 +9,7 @@ import Data.Word
 import Iron.Base.Color
 import Iron.Base.Maths
 import Iron.Base.Rng
+import Iron.Rules.Types
 
 -- | Playfield width; the rest of the screen is the cockpit panel.
 fieldW :: Int
@@ -19,22 +20,22 @@ bgH :: Int
 bgH = 720
 
 -- | The scrolling ground for a kind of sector, and the cloud density above it.
-paintGround :: Char -> Word32 -> (UArray Int Word32, UArray Int Word8)
+paintGround :: SectorKind -> Word32 -> (UArray Int Word32, UArray Int Word8)
 paintGround kind seed = (ground, clouds)
   where
     size = fieldW * bgH
-    dry = kind == 'd' || kind == 'm'
+    dry = kind == Desert || kind == Mine
     sea
-      | kind `elem` "Htf" = 0.44
+      | kind `elem` [Beachhead, Town, Farmland] = 0.44
       | dry = 0.22
       | otherwise = 0.38 :: Float
     lo
       | dry = 0xc09c60
-      | kind == 'j' = 0x2c5228
+      | kind == Jungle = 0x2c5228
       | otherwise = 0x567038
     hi
       | dry = 0x84603c
-      | kind == 'j' = 0x4a7a34
+      | kind == Jungle = 0x4a7a34
       | otherwise = 0x7c7458
     each :: (Int -> Int -> a) -> [a]
     each f = [f x y | y <- [0 .. bgH - 1], x <- [0 .. fieldW - 1]]
@@ -57,7 +58,7 @@ paintGround kind seed = (ground, clouds)
     ground = runSTUArray $ do
       g <- newListArray (0, size - 1) (each (\x y -> shade (land x y) 215))
       -- roofs near settled land
-      when (kind `elem` "tCasm") $ forM_ [0 .. 45] $ \n -> do
+      when (kind `elem` [Town, Capital, Airfield, MissileSite, Mine]) $ forM_ [0 .. 45] $ \n -> do
         let h k m = fromIntegral (hash2 n k seed `rem` m) :: Int
             bx = h 1 420
             by = h 2 690

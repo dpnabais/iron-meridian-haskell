@@ -18,6 +18,7 @@ import Foreign.Ptr
 import Foreign.Storable
 import Iron.Base.Maths
 import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
 import Iron.System.Plat
 import System.Environment
 import System.FilePath
@@ -53,9 +54,9 @@ openHeadless = do
           else pure (Just s)
       event op args = case (op, args) of
         ("m", [x, y]) -> point x y
-        ("c", [x, y]) -> point x y >> keyEvent keys (Just 56) True
-        ("r", [x, y]) -> point x y >> keyEvent keys (Just 57) True
-        ("k", [k]) -> keyEvent keys (Just k) True
+        ("c", [x, y]) -> point x y >> keyEvent keys (Just kMouse) True
+        ("r", [x, y]) -> point x y >> keyEvent keys (Just kMouseRight) True
+        ("k", [k]) -> keyEvent keys (keyFromCode k) True
         _ -> pure ()
       point x y = setMouse keys x y screenW screenH
       present p = do

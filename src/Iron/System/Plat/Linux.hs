@@ -214,14 +214,14 @@ openWindow = do
             2 -> pressed True
             3 -> pressed False
             4 -> int 84 >>= \case
-              1 -> keyEvent keys (Just 56) True
-              3 -> keyEvent keys (Just 57) True
+              1 -> keyEvent keys (Just kMouse) True
+              3 -> keyEvent keys (Just kMouseRight) True
               4 -> setWheel keys 1
               5 -> setWheel keys (-1)
               _ -> pure ()
             5 -> int 84 >>= \case
-              1 -> keyEvent keys (Just 56) False
-              3 -> keyEvent keys (Just 57) False
+              1 -> keyEvent keys (Just kMouse) False
+              3 -> keyEvent keys (Just kMouseRight) False
               _ -> pure ()
             9 -> writeIORef focused True
             10 -> writeIORef focused False >> releaseAll keys
@@ -309,10 +309,10 @@ stretch from s = range 0 h $ \j -> do
     !step = (screenW `shiftL` 16) `quot` w
 
 -- | The game's key for an X key symbol.
-keyCode :: Int -> Maybe Int
+keyCode :: Int -> Maybe Key
 keyCode s
-  | s >= 0x30 && s <= 0x39 = Just (k0 + s - 0x30)
-  | s >= 0x61 && s <= 0x7a = Just (letter 'A' + s - 0x61)
+  | s >= 0x30 && s <= 0x39 = Just (digit (s - 0x30))
+  | s >= 0x61 && s <= 0x7a = Just (letter (toEnum (s - 0x61 + fromEnum 'A')))
   | otherwise =
       lookup s $
         [(0xff52, kUp), (0xff54, kDown), (0xff51, kLeft), (0xff53, kRight), (0x20, kSpace), (0xff0d, kEnter), (0xff8d, kEnter)]

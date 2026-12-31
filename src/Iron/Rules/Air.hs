@@ -1,6 +1,6 @@
 -- | The shoot 'em up: one flying mission from take-off to the boss.
 module Iron.Rules.Air
-  ( Air (..), Phase (..), Foe (..), Shot (..), ShotKind (..), Spark (..), SparkKind (..), Drop (..)
+  ( Air (..), Craft (..), Pickup (..), Phase (..), Foe (..), Shot (..), ShotKind (..), Spark (..), SparkKind (..), Drop (..)
   , newAir, beginAir, stepAir, isBoss, gunLevel
   ) where
 
@@ -12,7 +12,6 @@ import qualified Data.Sequence as Seq
 import Data.Word
 import Iron.Base.Maths
 import Iron.Base.Rng
-import Iron.Draw.Art
 import Iron.Rules.Data
 import Iron.Rules.Input
 import Iron.Rules.Scenery
@@ -20,8 +19,15 @@ import Iron.Rules.Types
 
 data Phase = Intro | Waves | BossFight | Won | Lost deriving (Eq, Ord, Enum, Show)
 
+-- | Enemy craft. The last two are bosses.
+data Craft = Drone | Fighter | Bomber | Interceptor | Gunship | Turret | Carrier | SiegePlatform
+  deriving (Eq, Enum, Bounded, Show)
+
+-- | What a destroyed craft can leave behind.
+data Pickup = Salvage | PowerOrb | RepairKit deriving (Eq, Enum, Bounded, Show)
+
 data Foe = Foe
-  { fK :: ShipSprite
+  { fK :: Craft
   , fX, fY, fVx, fVy :: Float
   , fHp, fMax, fT :: Int
   , fSeed :: Float
@@ -40,7 +46,7 @@ data SparkKind = Ember Int | Smoke | Flash | Shockwave deriving (Eq)
 
 data Spark = Spark {kX, kY, kVx, kVy :: Float, kLife, kMax :: Int, kK :: SparkKind, kSize :: Float}
 
-data Drop = Drop {dX, dY :: Float, dK :: ShipSprite, dT :: Int}
+data Drop = Drop {dX, dY :: Float, dK :: Pickup, dT :: Int}
 
 data Air = Air
   { aPhase :: Phase
@@ -50,7 +56,7 @@ data Air = Air
   , aShield, aMaxShield, aPower, aRegen :: Float
   , aShip :: Ship
   , aBoost, aBombs, aCool, aPodCool, aSafe, aSince, aCash, aKills, aHard :: Int
-  , aKind :: Char
+  , aKind :: SectorKind
   , aBoss :: Bool
   , aNext, aShake, aFlash :: Int
   , aPaused :: Bool
@@ -71,13 +77,13 @@ newAir =
   Air
     { aPhase = Intro, aT = 0, aLen = 0, aX = 224, aY = 300, aTilt = 0, aHull = 1, aMaxHull = 1, aShield = 0, aMaxShield = 1
     , aPower = 0, aRegen = 0, aShip = newShip {pBombs = 0}, aBoost = 0, aBombs = 0, aCool = 0, aPodCool = 0, aSafe = 0
-    , aSince = 0, aCash = 0, aKills = 0, aHard = 0, aKind = 'f', aBoss = False, aNext = 0, aShake = 0, aFlash = 0
+    , aSince = 0, aCash = 0, aKills = 0, aHard = 0, aKind = Farmland, aBoss = False, aNext = 0, aShake = 0, aFlash = 0
     , aPaused = False, aFoes = Seq.empty, aMine = Seq.empty, aTheirs = Seq.empty, aSparks = Seq.empty, aDrops = Seq.empty
     , aBg = listArray (0, -1) [], aCloud = listArray (0, -1) [], aRng = newRng 0, aSnd = Seq.empty
     }
 
 -- | Sets up a mission. The hardness grows with distance, missile cover and difficulty.
-beginAir :: Ship -> Char -> Int -> Bool -> Word32 -> Air
+beginAir :: Ship -> SectorKind -> Int -> Bool -> Word32 -> Air
 beginAir s kind hard raid seed =
   newAir
     { aLen = if raid then 1900 else 2500 + hard * 40
@@ -130,10 +136,10 @@ fireMine, fireTheirs :: Shot -> Fly ()
 fireMine s = modify' $ \a -> a {aMine = aMine a |> s}
 fireTheirs s = modify' $ \a -> a {aTheirs = aTheirs a |> s}
 
-isBoss :: ShipSprite -> Bool
-isBoss k = k == SBoss || k == SFort
+isBoss :: Craft -> Bool
+isBoss k = k == Carrier || k == SiegePlatform
 
-spawn :: ShipSprite -> Float -> Float -> Float -> Float -> Fly ()
+spawn :: Craft -> Float -> Float -> Float -> Float -> Fly ()
 spawn k x y vx vy = do
   seed <- unit'
   modify' $ \a ->
@@ -141,12 +147,12 @@ spawn k x y vx vy = do
      in a {aFoes = aFoes a |> Foe k x y vx vy hp hp 0 seed 0 radius}
   where
     (base, radius) = case k of
-      SDrone -> (14, 9)
-      SFighter -> (30, 12)
-      SBomber -> (90, 19)
-      SDart -> (12, 8)
-      SGunship -> (130, 17)
-      STurret -> (60, 12)
+      Drone -> (14, 9)
+      Fighter -> (30, 12)
+      Bomber -> (90, 19)
+      Interceptor -> (12, 8)
+      Gunship -> (130, 17)
+      Turret -> (60, 12)
       _ -> (1500, 60)
 
 wave :: Fly ()
@@ -156,27 +162,27 @@ wave = do
   x <- (\u -> 60 + u * 328) <$> unit'
   let right = x > 224
       go
-        | roll <= 1 = forM_ [0 .. 4] $ \i -> spawn SDrone (x + i2f (i - 2) * 26) (-16 - i2f (abs (i - 2)) * 18) 0 1.7
+        | roll <= 1 = forM_ [0 .. 4] $ \i -> spawn Drone (x + i2f (i - 2) * 26) (-16 - i2f (abs (i - 2)) * 18) 0 1.7
         | roll == 2 = forM_ [0 .. 5] $ \i -> do
             u <- unit'
-            spawn SDrone (if right then 470 + i2f i * 26 else -22 - i2f i * 26) (40 + u * 30) (if right then -2 else 2) 0.35
+            spawn Drone (if right then 470 + i2f i * 26 else -22 - i2f i * 26) (40 + u * 30) (if right then -2 else 2) 0.35
         | roll == 3 = forM_ [0 .. 3] $ \i -> do
             u <- unit'
-            spawn SDart (50 + u * 348) (-20 - i2f i * 34) 0 2.4
-        | roll <= 5 = forM_ [0 .. 2] $ \i -> spawn SFighter (x + i2f (i - 1) * 46) (-20 - i2f i * 22) 0 1.9
+            spawn Interceptor (50 + u * 348) (-20 - i2f i * 34) 0 2.4
+        | roll <= 5 = forM_ [0 .. 2] $ \i -> spawn Fighter (x + i2f (i - 1) * 46) (-20 - i2f i * 22) 0 1.9
         | roll <= 7 = do
-            spawn SBomber x (-26) 0 0.7
-            forM_ [0, 1] $ \i -> spawn SDrone (x + i2f (i * 2 - 1) * 46) (-40) 0 1.2
-        | roll <= 9 = spawn SGunship x (-26) 0 1.2
+            spawn Bomber x (-26) 0 0.7
+            forM_ [0, 1] $ \i -> spawn Drone (x + i2f (i * 2 - 1) * 46) (-40) 0 1.2
+        | roll <= 9 = spawn Gunship x (-26) 0 1.2
         | otherwise = do
-            spawn SGunship 110 (-26) 0 1.2
-            spawn SGunship 338 (-26) 0 1.2
-            forM_ [0 .. 2] $ \i -> spawn SDart (100 + i2f i * 124) (-60) 0 2.4
+            spawn Gunship 110 (-26) 0 1.2
+            spawn Gunship 338 (-26) 0 1.2
+            forM_ [0 .. 2] $ \i -> spawn Interceptor (100 + i2f i * 124) (-60) 0 2.4
   go
   turret <- draw' (chanceR (36 + hard * 3))
   when turret $ do
     u <- unit'
-    spawn STurret (40 + u * 368) (-16) 0 1
+    spawn Turret (40 + u * 368) (-16) 0 1
 
 boom :: Float -> Float -> Float -> Fly ()
 boom x y k = do
@@ -234,22 +240,22 @@ fire = do
   unless (aCool a > 0 || aPower a < cost) $ do
     put a {aCool = gRate (gun g), aPower = aPower a - cost}
     case g of
-      0 -> do
+      PulseCannon -> do
         let n = 1 + (lv + 1) `quot` 2
         forM_ [0 .. n - 1] $ \i -> fireMine (shotAt (x + off i n * 7) y 0 (-9) (7 + lv) Pulse)
         snd' SfxShot
-      1 -> do
+      ScatterVulcan -> do
         let n = 3 + lv `quot` 2 * 2
         forM_ [0 .. n - 1] $ \i -> do
           let s = off i n
           fireMine (shotAt (x + s * 3) y (s * 1.1) (-8 + abs s * 0.25) (6 + lv) Pellet)
         snd' SfxShot
-      2 -> fireMine (shotAt x y 0 (-14) (9 + lv * 4) Lance) >> snd' SfxLaser
-      3 -> do
+      LanceBeam -> fireMine (shotAt x y 0 (-14) (9 + lv * 4) Lance) >> snd' SfxLaser
+      RocketRack -> do
         let n = 1 + lv `quot` 2
         forM_ [0 .. n - 1] $ \i -> fireMine (shotAt (x + off i n * 13) (y + 6) 0 (-3) (34 + lv * 5) Rocket)
         snd' SfxRocket
-      _ -> fireMine (shotAt x y 0 (-7) (13 + lv * 4) Wave) >> snd' SfxLaser
+      WaveEmitter -> fireMine (shotAt x y 0 (-7) (13 + lv * 4) Wave) >> snd' SfxLaser
 
 pods :: Fly ()
 pods = do
@@ -260,10 +266,10 @@ pods = do
         forM_ [-1, 1] $ \s -> fireMine (f s (aX a + s * 24))
         modify' $ \b -> b {aPodCool = cool}
   unless (aPodCool a > 0) $ case pod of
-    1 -> both 8 (\_ x -> shotAt x y 0 (-11) 5 Pellet)
-    2 -> both 34 (\s x -> shotAt x y (s * 1.8) (-3) 16 Dart)
-    3 -> both 26 (\s x -> shotAt x y (s * 0.4) (-5) 24 Plasma)
-    _ -> pure ()
+    TwinMiniguns -> both 8 (\_ x -> shotAt x y 0 (-11) 5 Pellet)
+    HomingDarts -> both 34 (\s x -> shotAt x y (s * 1.8) (-3) 16 Dart)
+    PlasmaOrbs -> both 26 (\s x -> shotAt x y (s * 0.4) (-5) 24 Plasma)
+    NoPods -> pure ()
 
 -- | The living foe nearest to a point.
 nearest :: Air -> Float -> Float -> Maybe Foe
@@ -361,7 +367,7 @@ waves = do
       then do
         setPhase BossFight
         modify' $ \c -> c {aTheirs = Seq.empty}
-        spawn (if aKind b `elem` "sCt" then SFort else SBoss) 224 (-70) 0 0.8
+        spawn (if aKind b `elem` [MissileSite, Capital, Town] then SiegePlatform else Carrier) 224 (-70) 0 0.8
         snd' SfxAlarm
       else setPhase Won >> snd' SfxPower
 
@@ -388,28 +394,28 @@ moveFoes = do
 -- | Movement and shooting of one foe.
 foeActs :: Int -> Bool -> Foe -> Fly Foe
 foeActs dmg armed f = case fK f of
-  SDrone -> do
+  Drone -> do
     let g = f {fX = fX f + (fVx f + sinf (t * 0.06 + fSeed f * 6) * 1.3), fY = fY f + fVy f}
-    when (armed && every 130 60 && fY g > 0) $ aim (fX g) (fY g) 2.1 0 dmg Orb
+    when (armed && each 130 60 && fY g > 0) $ aim (fX g) (fY g) 2.1 0 dmg Orb
     pure g
-  SFighter -> do
+  Fighter -> do
     let g
           | fY f < 100 + fSeed f * 60 = f {fY = fY f + fVy f}
           | otherwise = f {fX = fX f + (if fSeed f > 0.5 then 1.6 else -1.6), fY = fY f + (0.5 + t * 0.006)}
-    when (armed && every 70 45 && fY g > 0 && fY g < 280) $
+    when (armed && each 70 45 && fY g > 0 && fY g < 280) $
       forM_ [-0.08, 0.08] $ \s -> aim (fX g) (fY g + 8) 3 s dmg Needle
     pure g
-  SBomber -> do
+  Bomber -> do
     let g = f {fY = fY f + fVy f, fX = fX f + sinf (t * 0.02) * 0.5}
-    when (armed && every 80 40 && fY g > 0 && fY g < 300) $
+    when (armed && each 80 40 && fY g > 0 && fY g < 300) $
       forM_ [0 .. 4] $ \q -> aim (fX g) (fY g + 12) 1.9 (i2f (q - 2) * 0.24) dmg Orb
     pure g
-  SDart -> do
+  Interceptor -> do
     px <- gets aX
     let vx = if fY f < 120 then fVx f + min (max ((px - fX f) * 0.0016) (-0.12)) 0.12 else fVx f
         vy = fVy f + 0.03
     pure f {fVx = vx, fVy = vy, fX = fX f + vx, fY = fY f + vy}
-  SGunship -> do
+  Gunship -> do
     let g0
           | fY f < 74 + fSeed f * 40 = f {fY = fY f + fVy f}
           | otherwise = f {fX = fX f + sinf (t * 0.018 + fSeed f * 6) * 1.7}
@@ -421,9 +427,9 @@ foeActs dmg armed f = case fK f of
     hard <- gets aHard
     when (armed && c == 20 && fY g > 10 && hard > 4) $ fireTheirs (shotAt (fX g) (fY g + 14) 0 1.2 (dmg * 2) Missile)
     pure g
-  STurret -> do
+  Turret -> do
     let g = f {fY = fY f + 1}
-    when (armed && every 90 30 && fY g > 0 && fY g < 290) $ aim (fX g) (fY g) 2.4 0 dmg Orb
+    when (armed && each 90 30 && fY g > 0 && fY g < 290) $ aim (fX g) (fY g) 2.4 0 dmg Orb
     pure g
   _ -> do
     let g
@@ -445,11 +451,11 @@ foeActs dmg armed f = case fK f of
         when (hard > 3) $ do
           s <- spread' 50
           fireTheirs (shotAt (fX g + s) (fY g + 30) 0 1.2 (dmg * 2) Missile)
-      when (c == 400) $ forM_ [0 .. 1 + hard `quot` 4] $ \q -> spawn SDart (80 + i2f q * 90) (-20) 0 2
+      when (c == 400) $ forM_ [0 .. 1 + hard `quot` 4] $ \q -> spawn Interceptor (80 + i2f q * 90) (-20) 0 2
     pure g
   where
     t = i2f (fT f)
-    every n k = fT f `rem` n == k
+    each n k = fT f `rem` n == k
 
 -- | Ramming the player; ground turrets are out of reach.
 ram :: Bool -> Foe -> Fly Foe
@@ -457,7 +463,7 @@ ram armed f = do
   a <- get
   let reachY = if isBoss (fK f) then 34 else fR f
       touching = abs (fX f - aX a) < fR f + 8 && abs (fY f - aY a) < reachY + 9
-  if armed && fK f /= STurret && aPhase a /= Intro && touching && aSafe a == 0
+  if armed && fK f /= Turret && aPhase a /= Intro && touching && aSafe a == 0
     then do
       hurt 18
       modify' $ \b -> b {aSafe = max (aSafe b) 24}
@@ -480,22 +486,22 @@ foeDies f = do
       boom (fX f) (fY f) (fR f / 7)
       snd' SfxBoom
       roll <- below' 100
-      let heavy = fK f == SBomber || fK f == SGunship
+      let heavy = fK f == Bomber || fK f == Gunship
           found
-            | heavy = Just (if roll < 40 then SPower else if roll < 65 then SRepair else SCash)
-            | roll < 16 = Just SCash
-            | roll < 19 = Just SRepair
-            | roll < 23 = Just SPower
+            | heavy = Just (if roll < 40 then PowerOrb else if roll < 65 then RepairKit else Salvage)
+            | roll < 16 = Just Salvage
+            | roll < 19 = Just RepairKit
+            | roll < 23 = Just PowerOrb
             | otherwise = Nothing
       forM_ found $ \k -> modify' $ \a -> a {aDrops = aDrops a |> Drop (fX f) (fY f) k 0}
   where
     bounty = case fK f of
-      SDrone -> 6
-      SFighter -> 14
-      SBomber -> 35
-      SDart -> 8
-      SGunship -> 50
-      STurret -> 25
+      Drone -> 6
+      Fighter -> 14
+      Bomber -> 35
+      Interceptor -> 8
+      Gunship -> 50
+      Turret -> 25
       _ -> 400
 
 moveShots :: Fly ()
@@ -598,11 +604,10 @@ moveRest = do
                 modify' $ \b -> b {aDrops = Seq.update n d0 {dX = x2, dY = y2, dT = t} (aDrops b)}
                 loop (n + 1)
     collect k = case k of
-      SCash -> do
+      Salvage -> do
         extra <- below' 30
         modify' $ \a -> a {aCash = aCash a + 30 + extra}
         snd' SfxCash
-      SPower -> modify' (\a -> a {aBoost = min (aBoost a + 1) 3}) >> snd' SfxPower
-      SRepair -> modify' (\a -> a {aHull = min (aHull a + 25) (aMaxHull a), aShield = aMaxShield a}) >> snd' SfxPower
-      _ -> pure ()
+      PowerOrb -> modify' (\a -> a {aBoost = min (aBoost a + 1) 3}) >> snd' SfxPower
+      RepairKit -> modify' (\a -> a {aHull = min (aHull a + 25) (aMaxHull a), aShield = aMaxShield a}) >> snd' SfxPower
 

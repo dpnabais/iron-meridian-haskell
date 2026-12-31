@@ -39,15 +39,15 @@ run plat = do
   seed <- platSeed plat
   bot <- platBot plat
   saved <- platLoad plat
-  let !g0 = (newGame seed) {gBot = bot `rem` 10, gBlind = bot >= 10}
+  let !g0 = (newGame seed) {gBot = lookup (bot `rem` 10) (zip [1 ..] every), gBlind = bot >= 10}
   shown <- newIORef Nothing
   let loop !g = do
         polled <- platPoll plat
         case polled of
-          Just keys | not (gQuit g) -> frame' g (inputFromKeys keys) >>= loop
+          Just input | not (gQuit g) -> frame' g input >>= loop
           _ -> pure ()
       frame' g i0 = do
-        let (i, g1) = if gBot g > 0 then runState (botStep i0) g else (i0, g)
+        let (i, g1) = if isJust (gBot g) then runState (botStep i0) g else (i0, g)
         when (hit i kF11) $ platToggleFull plat
         when (hit i (letter 'M')) $ toggleMusic synth
         g2 <- runPaint (runScreen (drawScreen (View art c i)) g1 {gT = gT g1 + 1}) >>= load >>= store
@@ -84,9 +84,9 @@ run plat = do
           when (mode == MReport) $
             note (100 + fromEnum (oKind o) * 10 + fromEnum (tDone t)) (mercsLeft t * 100 + foesLeft t) (gCash g)
           setSong synth $ case mode of
-            MAir -> 1
-            MGround -> 2
-            MTitle -> 0
-            MWon -> 0
-            _ -> 3
+            MAir -> FlightTheme
+            MGround -> BattleTheme
+            MTitle -> TitleTheme
+            MWon -> TitleTheme
+            _ -> CampaignTheme
   loop g0 {gHasSave = isJust (unpack saved g0)}

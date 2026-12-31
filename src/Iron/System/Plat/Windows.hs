@@ -194,10 +194,10 @@ openWindow = do
         0x0101 -> 0 <$ key w False
         0x0104 | w /= 0x73 -> 0 <$ unless (testBit l 30) (key w True) -- system keys, but not Alt+F4
         0x0105 -> 0 <$ key w False
-        0x0201 -> setCapture wnd >> 0 <$ keyEvent keys (Just 56) True
-        0x0202 -> releaseCapture >> 0 <$ keyEvent keys (Just 56) False
-        0x0204 -> 0 <$ keyEvent keys (Just 57) True
-        0x0205 -> 0 <$ keyEvent keys (Just 57) False
+        0x0201 -> setCapture wnd >> 0 <$ keyEvent keys (Just kMouse) True
+        0x0202 -> releaseCapture >> 0 <$ keyEvent keys (Just kMouse) False
+        0x0204 -> 0 <$ keyEvent keys (Just kMouseRight) True
+        0x0205 -> 0 <$ keyEvent keys (Just kMouseRight) False
         0x020a -> 0 <$ setWheel keys (if (fromIntegral (w `shiftR` 16) :: Int16) > 0 then 1 else -1)
         0x0006 -> do
           let on = w .&. 0xffff /= 0
@@ -312,10 +312,10 @@ openWindow = do
       }
 
 -- | The game's key for a Windows virtual key.
-keyCode :: Int -> Maybe Int
+keyCode :: Int -> Maybe Key
 keyCode v
-  | v >= 0x30 && v <= 0x39 = Just (k0 + v - 0x30)
-  | v >= 0x41 && v <= 0x5a = Just (letter 'A' + v - 0x41)
+  | v >= 0x30 && v <= 0x39 = Just (digit (v - 0x30))
+  | v >= 0x41 && v <= 0x5a = Just (letter (toEnum v))
   | otherwise =
       lookup v
         [ (0x26, kUp), (0x28, kDown), (0x25, kLeft), (0x27, kRight), (0x20, kSpace), (0x0d, kEnter), (0x1b, kEsc), (0x09, kTab)

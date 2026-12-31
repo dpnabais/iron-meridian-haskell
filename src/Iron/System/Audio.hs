@@ -1,8 +1,7 @@
 -- | The built-in synthesiser: twenty voices, an echo, sound effects and four songs.
-module Iron.System.Audio (Synth, newSynth, play, setSong, toggleMusic, render, sampleRate) where
+module Iron.System.Audio (Synth, Song (..), newSynth, play, setSong, toggleMusic, render, sampleRate) where
 
 import Control.Monad
-import Data.Array.Base (unsafeAt)
 import Data.Array.Unboxed
 import Data.Bits
 import Data.IORef
@@ -13,7 +12,7 @@ import Foreign.Marshal.Utils (fillBytes)
 import Foreign.Ptr
 import Foreign.Storable
 import Iron.Base.Maths
-import Iron.Rules.Data
+import Iron.Rules.Types
 
 sampleRate :: Int
 sampleRate = 22050
@@ -37,14 +36,16 @@ data Synth = Synth
   , sSeq :: !(IORef Seqr)
   }
 
-data Seqr = Seqr {qNext, qSong, qPos, qLeft, qEcho :: !Int, qMusic :: !Bool}
+data Song = TitleTheme | FlightTheme | BattleTheme | CampaignTheme deriving (Eq, Enum, Bounded, Show)
+
+data Seqr = Seqr {qSong :: !(Maybe Song), qNext, qPos, qLeft, qEcho :: !Int, qMusic :: !Bool}
 
 newSynth :: IO Synth
 newSynth = do
   v <- zeroed (voices * voiceFields)
   w <- zeroed (voices * 2)
   e <- zeroed echoLen
-  Synth v (castPtr w) e <$> newIORef (Seqr 0 (-1) 0 0 0 True)
+  Synth v (castPtr w) e <$> newIORef (Seqr Nothing 0 0 0 0 True)
   where
     zeroed n = do
       p <- mallocBytes (n * 4)
@@ -95,29 +96,33 @@ tones k = case k of
 -- Songs: chord roots per bar, whether the chord is minor, drum and bass rhythms, a lead line in
 -- scale steps (99 rests), and the samples per sixteenth.
 
+-- | A constant table, indexed from zero.
+table :: [Int] -> UArray Int Int
+table xs = listArray (0, length xs - 1) xs
+
 roots, minor, lead, speed :: UArray Int Int
 roots =
-  utable
+  table
     [ 45, 45, 41, 43, 45, 45, 48, 43
     , 50, 50, 46, 48, 50, 53, 48, 45
     , 40, 40, 43, 38, 40, 40, 36, 38
     , 38, 38, 41, 36, 38, 45, 34, 36
     ]
 minor =
-  utable
+  table
     [ 1, 1, 0, 0, 1, 1, 0, 0
     , 1, 1, 0, 0, 1, 0, 0, 1
     , 1, 1, 0, 0, 1, 1, 0, 0
     , 1, 1, 0, 0, 1, 1, 0, 0
     ]
 lead =
-  utable
+  table
     [ 12, 99, 99, 15, 99, 14, 99, 12, 99, 99, 7, 99, 10, 99, 99, 99
     , 12, 15, 19, 99, 17, 99, 15, 14, 12, 99, 19, 99, 22, 19, 17, 15
     , 0, 99, 99, 99, 99, 99, 3, 99, 99, 99, 99, 99, 7, 99, 6, 99
     , 12, 99, 12, 99, 10, 99, 12, 99, 15, 99, 14, 99, 10, 99, 7, 99
     ]
-speed = utable [2900, 2250, 3900, 2500]
+speed = table [2900, 2250, 3900, 2500]
 
 beats :: String -> UArray Int Bool
 beats xs = listArray (0, 63) (map (== 'x') xs)
@@ -132,17 +137,18 @@ hz :: Int -> Float
 hz note = 440 * exp2f (i2f (note - 69) / 12)
 
 -- | Starts whatever the song plays on this sixteenth.
-row :: Synth -> Int -> Int -> IO ()
-row s k pos = do
+row :: Synth -> Song -> Int -> IO ()
+row s song pos = do
   when (bass ! p) $ start s 0 (Tone Saw (hz (r - 12 + if step `rem` 8 == 6 then 12 else 0)) 0.17 0.16 1 0.13)
-  when (k /= 2 || step `rem` 4 == 0) $ start s 1 (Tone Square (hz (r + 12 + arp)) (if k == 1 then 0.045 else 0.035) 0.09 1 0.35)
-  when (l < 99 && (phrase /= 0 || k == 0) && (even barNo || phrase > 1)) $ do
+  when (song /= BattleTheme || step `rem` 4 == 0) $ start s 1 (Tone Square (hz (r + 12 + arp)) (if song == FlightTheme then 0.045 else 0.035) 0.09 1 0.35)
+  when (l < 99 && (phrase /= 0 || song == TitleTheme) && (even barNo || phrase > 1)) $ do
     let n = r + l + if phrase == 3 then 12 else 0
-    start s 2 $ if k == 2 then Tone Triangle (hz n) 0.12 0.7 1 0.4 else Tone Square (hz n) 0.06 0.22 1 0.4
+    start s 2 $ if song == BattleTheme then Tone Triangle (hz n) 0.12 0.7 1 0.4 else Tone Square (hz n) 0.06 0.22 1 0.4
   when (kick ! p) $ start s 3 (Tone Triangle 150 0.36 0.07 0.002 1)
   when (snare ! p) $ start s 4 (Tone Noise 7000 0.13 0.06 0.5 0.45)
   when (hats ! p) $ start s 5 (Tone Noise 11025 0.03 (if step `rem` 4 == 2 then 0.05 else 0.015) 1 0.95)
   where
+    k = fromEnum song
     step = pos `rem` 16
     barNo = pos `quot` 16 `rem` 8
     phrase = pos `quot` 128 `rem` 4
@@ -152,8 +158,8 @@ row s k pos = do
     arp = [0, third, 7, 12] !! (step `rem` 4)
     l = lead ! p
 
-setSong :: Synth -> Int -> IO ()
-setSong s k = modifyIORef' (sSeq s) $ \q -> if qSong q == k then q else q {qSong = k, qPos = 0, qLeft = 0}
+setSong :: Synth -> Song -> IO ()
+setSong s k = modifyIORef' (sSeq s) $ \q -> if qSong q == Just k then q else q {qSong = Just k, qPos = 0, qLeft = 0}
 
 toggleMusic :: Synth -> IO ()
 toggleMusic s = modifyIORef' (sSeq s) $ \q -> q {qMusic = not (qMusic q)}
@@ -162,15 +168,14 @@ toggleMusic s = modifyIORef' (sSeq s) $ \q -> q {qMusic = not (qMusic q)}
 render :: Synth -> Ptr Int16 -> Int -> IO ()
 render s out n = forM_ [0 .. n - 1] $ \i -> do
   q0 <- readIORef (sSeq s)
-  q <-
-    if not (qMusic q0) || qSong q0 < 0
-      then pure q0
-      else
-        if qLeft q0 <= 0
-          then do
-            row s (qSong q0) (qPos q0)
-            pure q0 {qPos = qPos q0 + 1, qLeft = unsafeAt speed (qSong q0) - 1}
-          else pure q0 {qLeft = qLeft q0 - 1}
+  q <- case qSong q0 of
+    Just song | qMusic q0 ->
+      if qLeft q0 <= 0
+        then do
+          row s song (qPos q0)
+          pure q0 {qPos = qPos q0 + 1, qLeft = speed ! fromEnum song - 1}
+        else pure q0 {qLeft = qLeft q0 - 1}
+    _ -> pure q0
   let voicesFrom !v !dry !wet
         | v == voices = pure (dry, wet)
         | otherwise = do

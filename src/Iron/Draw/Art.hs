@@ -1,9 +1,7 @@
 -- | Every sprite in the game, modelled once at start-up.
 module Iron.Draw.Art
   ( Art (..), newArt, ship, groundTile, objSprite, manSprite
-  , ShipSprite (..), Pose (..), dirX, dirY
-  , oNone, oWall, oWindow, oDoor, oTree, oCrate, oBags, oRock, oBush, oRubble, oBarrel
-  , gGrass, gSand, gDirt, gFloor, gWater, gRoad, gMetal
+  , ShipSprite (..), Side (..), Pose (..)
   , sectW, sectH
   ) where
 
@@ -18,6 +16,7 @@ import Iron.Base.Maths
 import Iron.Base.Rng
 import Iron.Draw.Model
 import Iron.Rules.Data
+import Iron.Rules.Types
 
 data ShipSprite
   = SPlayer | SBank | SDrone | SFighter | SBomber | SDart | SGunship | STurret
@@ -26,29 +25,8 @@ data ShipSprite
 
 data Pose = Stand | WalkA | WalkB | Crouch | Dead deriving (Eq, Enum, Bounded)
 
--- Objects standing on a tactical tile.
-oNone, oWall, oWindow, oDoor, oTree, oCrate, oBags, oRock, oBush, oRubble, oBarrel :: Int
-oNone = 0
-oWall = 1
-oWindow = 2
-oDoor = 3
-oTree = 4
-oCrate = 5
-oBags = 6
-oRock = 7
-oBush = 8
-oRubble = 9
-oBarrel = 10
-
--- Kinds of ground.
-gGrass, gSand, gDirt, gFloor, gWater, gRoad, gMetal :: Int
-gGrass = 0
-gSand = 1
-gDirt = 2
-gFloor = 3
-gWater = 4
-gRoad = 5
-gMetal = 6
+-- | Whose uniform a soldier wears.
+data Side = OurSide | RegimeSide | MilitiaSide | PalaceGuard deriving (Eq, Enum, Bounded)
 
 data Art = Art
   { artShips :: !(Array Int Sprite)
@@ -62,26 +40,21 @@ ship :: Art -> ShipSprite -> Sprite
 ship a k = artShips a ! fromEnum k
 
 -- | One of four variants of a ground tile.
-groundTile :: Art -> Int -> Int -> Sprite
-groundTile a k variant = artGround a ! (k * 4 + variant)
+groundTile :: Art -> Terrain -> Int -> Sprite
+groundTile a k variant = artGround a ! (fromEnum k * 4 + variant)
 
-objSprite :: Art -> Int -> Sprite
-objSprite a o = artObjs a ! o
+objSprite :: Art -> Object -> Sprite
+objSprite a o = artObjs a ! fromEnum o
 
--- | Team (0 mercs, 1 regime, 2 militia, 3 palace guard), pose and facing 0..7.
-manSprite :: Art -> Int -> Pose -> Int -> Sprite
-manSprite a team pose d = artMen a ! (team * 40 + fromEnum pose * 8 + d)
-
--- | Steps for the eight facings.
-dirX, dirY :: UArray Int Int
-dirX = utable [1, 1, 0, -1, -1, -1, 0, 1]
-dirY = utable [0, 1, 1, 1, 0, -1, -1, -1]
+manSprite :: Art -> Side -> Pose -> Facing -> Sprite
+manSprite a side pose d = artMen a ! (fromEnum side * 40 + fromEnum pose * 8 + fromEnum d)
 
 -- | Models everything; the result is fully evaluated.
 newArt :: Art
-newArt = force' $ Art (table ships) (table ground) (table objs) (table men) paintMap
+newArt = force' $ Art (table ships) (table ground) (table (map object every)) (table men) paintMap
   where
-    men = [man t p d | t <- [0 .. 3], p <- [minBound ..], d <- [0 .. 7]]
+    men = [man t p d | t <- every, p <- every, d <- every]
+    table xs = listArray (0, length xs - 1) xs
     force' a = foldr seq (artMap a `seq` a) (concatMap elems [artShips a, artGround a, artObjs a, artMen a])
 
 -- The air ---------------------------------------------------------------------
@@ -200,22 +173,29 @@ inDiamond :: Int -> Int -> Bool
 inDiamond x y = abs (2 * x - 31) + abs (2 * y - 15) * 2 <= 32
 
 ground :: [Sprite]
-ground = [spriteFrom 32 16 (tile k n) | k <- [0 .. 6], n <- [0 .. 3]]
+ground = [spriteFrom 32 16 (tile k n) | k <- every, n <- [0 .. 3]]
   where
-    base k = [0x4c6a30, 0xb89a62, 0x7a5c3c, 0x8a7864, 0x24506e, 0x5c5c58, 0x4e565c] !! k
+    base k = case k of
+      Grass -> 0x4c6a30
+      Sand -> 0xb89a62
+      Dirt -> 0x7a5c3c
+      Floor -> 0x8a7864
+      Water -> 0x24506e
+      Road -> 0x5c5c58
+      Metal -> 0x4e565c
     tile k n x y
       | not (inDiamond x y) = Nothing
-      | k == gGrass && grain > 28 = Just (shade 0x7a9a48 256)
+      | k == Grass && grain > 28 = Just (shade 0x7a9a48 256)
       | otherwise = Just (shade (base k) light)
       where
-        q = noise (i2f x * 0.28 + 40 * i2f n) (i2f y * 0.5) 0 (fromIntegral (k * 7 + 3))
-        grain = fromIntegral (hash2 (x + n * 50) y (fromIntegral k) .&. 31) :: Int
+        q = noise (i2f x * 0.28 + 40 * i2f n) (i2f y * 0.5) 0 (fromIntegral (fromEnum k * 7 + 3))
+        grain = fromIntegral (hash2 (x + n * 50) y (fromIntegral (fromEnum k)) .&. 31) :: Int
         u = x + 2 * y
         w = 2 * y - x + 64
         light
-          | k == gFloor = if u `rem` 16 == 0 || w `rem` 16 == 0 then 170 else 236 + grain `quot` 2
-          | k == gMetal = if u `rem` 32 < 2 || w `rem` 32 < 2 then 150 else 240 + grain `quot` 3
-          | k == gWater = 210 + trunc (q * 110)
+          | k == Floor = if u `rem` 16 == 0 || w `rem` 16 == 0 then 170 else 236 + grain `quot` 2
+          | k == Metal = if u `rem` 32 < 2 || w `rem` 32 < 2 then 150 else 240 + grain `quot` 3
+          | k == Water = 210 + trunc (q * 110)
           | otherwise = 200 + trunc (q * 70) + grain
 
 -- | An isometric block of height h with a brick-like texture. The tile diamond is at its bottom.
@@ -251,14 +231,13 @@ panelOn xa xb lo hi h col =
     , d <- [lo .. hi - 1]
     ]
 
--- | In the order of the object constants.
-objs :: [Sprite]
-objs =
-  [ emptySprite 1 1
-  , block 24 0xc0ac8c 0xb49a78 6 0
-  , panelOn 4 13 8 9 24 0x6a5438 . panelOn 8 9 9 19 24 0x6a5438 . panelOn 4 13 9 19 24 0x5a8aa0 $ block 24 0xc0ac8c 0xb49a78 6 0
-  , panelOn 11 13 8 10 24 0xe0c060 . panelOn 3 14 0 20 24 0x5e3c20 $ block 24 0x8c6a42 0x9a7a50 0 0
-  , -- tree
+object :: Object -> Sprite
+object o = case o of
+  Empty -> emptySprite 1 1
+  Wall -> block 24 0xc0ac8c 0xb49a78 6 0
+  Window -> panelOn 4 13 8 9 24 0x6a5438 . panelOn 8 9 9 19 24 0x6a5438 . panelOn 4 13 9 19 24 0x5a8aa0 $ block 24 0xc0ac8c 0xb49a78 6 0
+  Door -> panelOn 11 13 8 10 24 0xe0c060 . panelOn 3 14 0 20 24 0x5e3c20 $ block 24 0x8c6a42 0x9a7a50 0 0
+  Tree ->
     leafy 21 . model 44 58 True $
       limb (0, 26, 0) (1, 2, 0) 2.2 0x6a4a2c
         <> ell 0 (-2) 15 12 4 9 0x2f5a24
@@ -266,27 +245,26 @@ objs =
         <> ell 9 2 10 8 8 7 0x2c5222
         <> ell (-3) (-11) 11 9 10 7 0x4a7e34
         <> ell 6 (-8) 8 7 12 6 0x3f722e
-  , panelOn 4 15 5 7 12 0x5e4220 $ block 12 0xa07c48 0x8c6838 0 3
-  , -- sandbags
+  Crate -> panelOn 4 15 5 7 12 0x5e4220 $ block 12 0xa07c48 0x8c6838 0 3
+  Sandbags ->
     model 32 24 True $
       mconcat [ell (i2f k * 6.4 - 9.6 + i2f r * 1.6) (6 - i2f r * 5) 4.2 3.2 (i2f r * 2) 3 0xa89468 | r <- [0, 1], k <- [0 .. 3]]
-  , -- rock
+  Rock ->
     leafy 12 . model 34 34 True $
       ell 0 3 14 11 0 8 0x7c7668 <> ell (-4) (-4) 9 9 4 7 0x8c8676 <> ell 6 6 8 7 4 6 0x6c675a
-  , -- bush
+  Bush ->
     leafy 33 . model 32 24 False $
       ell (-6) 3 8 6 0 6 0x4a7030 <> ell 6 4 8 6 1 6 0x42682c <> ell 0 (-2) 9 7 3 6 0x5a8238
-  , -- rubble
+  Rubble ->
     model 32 18 True $
       mconcat
         [ ell (h 1 24 - 12) (h 2 9 - 4 + 1) 3 2 0 2.4 (if k `rem` 3 == 0 then 0x8c7a60 else 0x6e6252)
         | k <- [0 .. 11]
         , let h row n = i2f (fromIntegral (hash2 k row 3 `rem` n))
         ]
-  , -- fuel barrel
+  Barrel ->
     model 18 26 True $
       slab 0 (-8) 9 6 6 0 0 5 5 0xb03a26 <> ell 0 (-8) 6 3 4 1 0xd05a3a <> slab 0 (-1) 2 6 6 0 0.4 5 5 0xe0c040
-  ]
 
 -- | Speckles a sprite like leaves or stone.
 leafy :: Word32 -> Sprite -> Sprite
@@ -297,15 +275,15 @@ leafy seed s = s {sprPx = U.listArray (0, n - 1) (map speckle [0 .. n - 1])}
       0 -> 0
       p -> shade (p .&. 0xffffff) (190 + fromIntegral (hash2 (i `rem` 61) (i `quot` 61) seed .&. 127)) .|. 0xff000000
 
-man :: Int -> Pose -> Int -> Sprite
-man team pose d = model 36 38 True body
+man :: Side -> Pose -> Facing -> Sprite
+man side pose d = model 36 38 True body
   where
     -- uniform, vest, helmet, skin
-    (uni, vest, helm, skin) = case team of
-      0 -> (0x56703e, 0x3c4a34, 0x4a5a3a, 0xd8a078)
-      1 -> (0x7a4a3c, 0x4a2a28, 0x5c2c28, 0xc89070)
-      2 -> (0x4c6488, 0x35445c, 0x3c5274, 0xd0a080)
-      _ -> (0x33363c, 0x1c1e22, 0x24262a, 0xc89878)
+    (uni, vest, helm, skin) = case side of
+      OurSide -> (0x56703e, 0x3c4a34, 0x4a5a3a, 0xd8a078)
+      RegimeSide -> (0x7a4a3c, 0x4a2a28, 0x5c2c28, 0xc89070)
+      MilitiaSide -> (0x4c6488, 0x35445c, 0x3c5274, 0xd0a080)
+      PalaceGuard -> (0x33363c, 0x1c1e22, 0x24262a, 0xc89878)
     body = case pose of
       Dead ->
         ell 0 12 11 5 (-4) 1 0x7a1010
@@ -317,8 +295,8 @@ man team pose d = model 36 38 True body
       Crouch -> crouchedLegs <> upper
       _ -> standingLegs <> upper
     -- forward and sideways on the ground plane, projected to the screen
-    gx0 = i2f (dirX U.! d)
-    gy0 = i2f (dirY U.! d)
+    gx0 = i2f (fst (step d))
+    gy0 = i2f (snd (step d))
     n = sqrt (gx0 * gx0 + gy0 * gy0)
     gx = gx0 / n
     gy = gy0 / n
@@ -329,7 +307,7 @@ man team pose d = model 36 38 True body
     fz = (gx + gy) * 1.4
     sz = (gx - gy) * 1.4
     hip = if pose == Crouch then 9 else 5
-    step = case pose of
+    stride = case pose of
       WalkA -> 3.2
       WalkB -> -3.2
       _ -> 0
@@ -339,10 +317,10 @@ man team pose d = model 36 38 True body
         <> limb (sx * 2 + fx * 4, 11 + sy * 2 + fy * 4, sz * 2 + fz * 4) (sx * 2 + fx * 3, foot + sy * 2 + fy * 3, sz * 2) 1.7 0x2c2620
         <> limb (0 - sx * 2, hip - sy * 2, 0 - sz * 2) (0 - sx * 2 - fx * 3, foot - sy * 2 - fy * 3, 0 - sz * 2) 1.9 uni
     standingLegs =
-      limb (sx * 1.8, hip + sy * 1.8, sz * 1.8) (sx * 1.8 + fx * step, foot - 2 + sy * 1.8 + fy * step, sz * 1.8) 1.9 uni
-        <> limb (0 - sx * 1.8, hip - sy * 1.8, 0 - sz * 1.8) (0 - sx * 1.8 - fx * step, foot - 2 - sy * 1.8 - fy * step, 0 - sz * 1.8) 1.9 uni
-        <> ell (sx * 1.8 + fx * (step + 0.8)) (foot + sy * 1.8 + fy * step) 2.2 1.6 (sz * 1.8 + 1) 1.6 0x2c2620
-        <> ell (0 - sx * 1.8 - fx * (step - 0.8)) (foot - sy * 1.8 - fy * step) 2.2 1.6 (0 - sz * 1.8 + 1) 1.6 0x2c2620
+      limb (sx * 1.8, hip + sy * 1.8, sz * 1.8) (sx * 1.8 + fx * stride, foot - 2 + sy * 1.8 + fy * stride, sz * 1.8) 1.9 uni
+        <> limb (0 - sx * 1.8, hip - sy * 1.8, 0 - sz * 1.8) (0 - sx * 1.8 - fx * stride, foot - 2 - sy * 1.8 - fy * stride, 0 - sz * 1.8) 1.9 uni
+        <> ell (sx * 1.8 + fx * (stride + 0.8)) (foot + sy * 1.8 + fy * stride) 2.2 1.6 (sz * 1.8 + 1) 1.6 0x2c2620
+        <> ell (0 - sx * 1.8 - fx * (stride - 0.8)) (foot - sy * 1.8 - fy * stride) 2.2 1.6 (0 - sz * 1.8 + 1) 1.6 0x2c2620
     ty = hip - 5
     hy = ty - 8
     ry = ty - 1
@@ -391,16 +369,16 @@ paintMap = spriteFrom w h pixel
         bent axis size v = trunc (i2f v / i2f size + (noise (i2f x / 9) (i2f y / 9) 0 axis - 0.5) * 0.6)
         jx = iclamp (bent 5 sectW x) 0 7
         jy = iclamp (bent 6 sectH y) 0 5
-        k = case sectorKind (jy * 8 + jx) of
-          '~' -> sectorKind (iclamp (y `quot` sectH) 0 5 * 8 + iclamp (x `quot` sectW) 0 7)
+        k = case kindAt jx jy of
+          Sea -> kindAt (iclamp (x `quot` sectW) 0 7) (iclamp (y `quot` sectH) 0 5)
           c -> c
         z0 = if x > 0 && y > 0 then heights U.! ((y - 1) * w + x - 1) else q
         li = 236 + trunc ((q - z0) * 1500)
         base
           | q < 0.07 = 0xd8c48c
-          | k == 'd' && q > 0.7 = 0x9a7848
-          | k == 'd' || k == 'm' = 0xb4945c
-          | k == 'j' = 0x3e6430
+          | k == Desert && q > 0.7 = 0x9a7848
+          | k == Desert || k == Mine = 0xb4945c
+          | k == Jungle = 0x3e6430
           | otherwise = 0x6a8040
 
 -- | How much land there is at a point, smoothed between sector centres.
@@ -414,5 +392,5 @@ landAt u v = p * (1 - b) + q * b
     p = isLand i j * (1 - a) + isLand (i + 1) j * a
     q = isLand i (j + 1) * (1 - a) + isLand (i + 1) (j + 1) * a
     isLand x y
-      | x < 0 || y < 0 || x > 7 || y > 5 || sectorKind (y * 8 + x) == '~' = 0
+      | x < 0 || y < 0 || x > 7 || y > 5 || kindAt x y == Sea = 0
       | otherwise = 1

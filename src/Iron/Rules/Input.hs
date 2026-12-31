@@ -1,48 +1,70 @@
 -- | One frame of the player's input, as the rules see it.
 module Iron.Rules.Input
-  ( Input (..), inputFromKeys, down, hit, letter, inside
-  , kUp, kDown, kLeft, kRight, kSpace, kEnter, kEsc, kTab, kShift, kCtrl, k0, kF11
+  ( Input, iMx, iMy, iClick, iRclick, iHeld, iWheel, Press (..), inputFrom, down, hit, inside
+  , Key, keyFromCode, keyCount, keyIndex, letter, digit
+  , kUp, kDown, kLeft, kRight, kSpace, kEnter, kEsc, kTab, kShift, kCtrl, kF11, kMouse, kMouseRight
   ) where
 
-import Data.Array.Base (unsafeAt)
-import Data.Array.Unboxed
-import Data.Bits
+import Data.Array
 import Data.Char (ord)
 
--- | One frame of input. A key has bit 0 while held and bit 1 on the frame it went down.
+-- | A key or mouse button. Only the names below can be used to make one.
+newtype Key = Key Int deriving (Eq)
+
+keyCount :: Int
+keyCount = 60
+
+-- | The number a key has in playtest scripts, for turning one into a 'Key'.
+keyFromCode :: Int -> Maybe Key
+keyFromCode k = if k >= 0 && k < keyCount then Just (Key k) else Nothing
+
+keyIndex :: Key -> Int
+keyIndex (Key k) = k
+
+kUp, kDown, kLeft, kRight, kSpace, kEnter, kEsc, kTab, kShift, kCtrl, kF11, kMouse, kMouseRight :: Key
+kUp = Key 0
+kDown = Key 1
+kLeft = Key 2
+kRight = Key 3
+kSpace = Key 4
+kEnter = Key 5
+kEsc = Key 6
+kTab = Key 7
+kShift = Key 8
+kCtrl = Key 9
+kF11 = Key 47
+kMouse = Key 56
+kMouseRight = Key 57
+
+-- | The keys 0 to 9.
+digit :: Int -> Key
+digit n = Key (10 + n)
+
+-- | A letter key, named by its capital.
+letter :: Char -> Key
+letter ch = Key (20 + ord ch - ord 'A')
+
+-- | What a key is doing: 'Pressed' only on the frame it goes down, then 'Held'. A quick tap can go
+-- down and come up again within one frame, which is 'Tapped'.
+data Press = Up | Held | Tapped | Pressed deriving (Eq, Enum, Bounded, Show)
+
 data Input = Input
-  { iKeys :: !(UArray Int Int)
+  { iKeys :: !(Array Int Press)
   , iMx, iMy :: !Int
   , iClick, iRclick, iHeld :: !Bool
   , iWheel :: !Int
   }
 
--- | Slots 0..55 are keys, 56 and 57 mouse buttons, 60..62 pointer position and wheel.
-inputFromKeys :: UArray Int Int -> Input
-inputFromKeys k =
-  Input k (k ! 60) (k ! 61) (testBit (k ! 56) 1) (testBit (k ! 57) 1) (testBit (k ! 56) 0) (k ! 62)
+-- | Builds a frame of input from the state of every key, the pointer and the wheel.
+inputFrom :: (Key -> Press) -> (Int, Int) -> Int -> Input
+inputFrom f (x, y) wheel = i {iClick = hit i kMouse, iRclick = hit i kMouseRight, iHeld = down i kMouse}
+  where
+    i = Input (listArray (0, keyCount - 1) [f (Key k) | k <- [0 .. keyCount - 1]]) x y False False False wheel
 
-down, hit :: Input -> Int -> Bool
-down i k = testBit (unsafeAt (iKeys i) k) 0
-hit i k = testBit (unsafeAt (iKeys i) k) 1
+down, hit :: Input -> Key -> Bool
+down i (Key k) = iKeys i ! k `elem` [Held, Pressed]
+hit i (Key k) = iKeys i ! k `elem` [Tapped, Pressed]
 
-kUp, kDown, kLeft, kRight, kSpace, kEnter, kEsc, kTab, kShift, kCtrl, k0, kF11 :: Int
-kUp = 0
-kDown = 1
-kLeft = 2
-kRight = 3
-kSpace = 4
-kEnter = 5
-kEsc = 6
-kTab = 7
-kShift = 8
-kCtrl = 9
-k0 = 10
-kF11 = 47
-
--- | The key code of a letter key.
-letter :: Char -> Int
-letter ch = 20 + ord ch - ord 'A'
-
+-- | Whether the pointer is in a box.
 inside :: Input -> Int -> Int -> Int -> Int -> Bool
 inside i x y w h = iMx i >= x && iMx i < x + w && iMy i >= y && iMy i < y + h

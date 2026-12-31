@@ -37,7 +37,7 @@ drawAir a art c0 ticks = do
       hull = ship art (if abs (aTilt a) > 1.6 then SBank else SPlayer)
       phase = aPhase a
   forM_ (aFoes a) $ \f ->
-    if fK f == STurret
+    if fK f == Turret
       then do
         let fx = trunc (fX f) + sh
             fy = trunc (fY f)
@@ -45,15 +45,15 @@ drawAir a art c0 ticks = do
         blitC c (ship art STurret) fx fy 0xffffff (fFlash f * 50)
         forM_ [-1, 0, 1] $ \k -> line c (fx + k) fy (fx + k + trunc (cosf an * 13)) (fy + trunc (sinf an * 13)) 0x24281e
       else do
-        let s = ship art (fK f)
+        let s = ship art (craftSprite (fK f))
         shadow c s (trunc (fX f) - sprW s `quot` 2 + 14) (trunc (fY f) - sprH s `quot` 2 + 22) 0 80
   when (phase /= Lost) $ shadow c hull (px - 17 + 14) (py - 18 + 22) 0 80
-  forM_ (aFoes a) $ \f -> when (fK f /= STurret) $ do
-    blitC c (ship art (fK f)) (trunc (fX f) + sh) (trunc (fY f)) 0xffffff (fFlash f * 60)
+  forM_ (aFoes a) $ \f -> when (fK f /= Turret) $ do
+    blitC c (ship art (craftSprite (fK f))) (trunc (fX f) + sh) (trunc (fY f)) 0xffffff (fFlash f * 60)
     when (isBoss (fK f) && fHp f * 3 < fMax f && ticks `rem` 6 < 3) $ glow c (trunc (fX f) + 30) (trunc (fY f) - 8) 14 0xff5010
   forM_ (aDrops a) $ \d -> do
     glow c (trunc (dX d)) (trunc (dY d)) (14 + dT d `quot` 6 `rem` 4) 0x504018
-    blitC c (ship art (dK d)) (trunc (dX d)) (trunc (dY d)) 0 0
+    blitC c (ship art (pickupSprite (dK d))) (trunc (dX d)) (trunc (dY d)) 0 0
   forM_ (aMine a) (drawShot c sh)
   when (phase /= Lost) $ do
     when (phase /= BossFight || even ticks || aSafe a == 0) $ do
@@ -61,13 +61,13 @@ drawAir a art c0 ticks = do
       glow c (px - 6) (py + 17) fl 0x3070ff
       glow c (px + 6) (py + 17) fl 0x3070ff
     blitC c hull px py 0xff4020 (if aShield a <= 0 && aSince a < 10 then 140 else 0)
-    when (pPod (aShip a) > 0) $ forM_ [-24, 24] $ \dx -> blitC c (ship art SPod) (px + dx) (py + 4) 0 0
+    when (pPod (aShip a) /= NoPods) $ forM_ [-24, 24] $ \dx -> blitC c (ship art SPod) (px + dx) (py + 4) 0 0
     when (aFlash a > 0) $ ring c px py 21 0x60c0ff >> ring c px py 22 0x2060c0
   forM_ (aSparks a) (drawSpark c sh)
   forM_ (aTheirs a) (drawShot c sh)
   when (phase == BossFight) $ do
     forM_ (aFoes a) $ \f -> when (isBoss (fK f)) $ do
-      textC c half 5 (if fK f == SFort then "SIEGE PLATFORM" else "ASSAULT CARRIER") 0xffc0a0
+      textC c half 5 (if fK f == SiegePlatform then "SIEGE PLATFORM" else "ASSAULT CARRIER") 0xffc0a0
       bar c 84 15 280 7 (fHp f) (fMax f) 0xd03828
     when (aT a < 130 && even (aT a `quot` 12)) $ bigC c half 150 "WARNING" 4 0xffe070 0xd02010
   when (phase == Intro) $ do
@@ -143,7 +143,7 @@ cockpit a c = do
   forM_ [0 .. 6] $ \k ->
     rect c (x + 4 + k * 14) 149 12 5 $
       if k >= gunLevel a then 0x202830 else if k < pGunLv s then 0xffb030 else 0xff60ff
-  text c (x + 4) 163 (podName (pPod s)) 0xc0d0e0
+  text c (x + 4) 163 (podName (podDef (pPod s))) 0xc0d0e0
   text c x 194 "BOMBS" 0x8fa3b8
   forM_ [0 .. aBombs a - 1] $ \k -> disc c (x + 48 + k * 14) 197 4 5 0xe04838
   text c x 214 "SALVAGE" 0x8fa3b8
@@ -159,3 +159,20 @@ cockpit a c = do
   where
     x = fieldW + 14
     s = aShip a
+
+craftSprite :: Craft -> ShipSprite
+craftSprite k = case k of
+  Drone -> SDrone
+  Fighter -> SFighter
+  Bomber -> SBomber
+  Interceptor -> SDart
+  Gunship -> SGunship
+  Turret -> STurret
+  Carrier -> SBoss
+  SiegePlatform -> SFort
+
+pickupSprite :: Pickup -> ShipSprite
+pickupSprite k = case k of
+  Salvage -> SCash
+  PowerOrb -> SPower
+  RepairKit -> SRepair
