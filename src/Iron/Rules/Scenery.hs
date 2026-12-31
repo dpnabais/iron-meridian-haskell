@@ -2,8 +2,8 @@
 module Iron.Rules.Scenery (fieldW, bgH, paintGround) where
 
 import Control.Monad
-import Data.Array.Base
-import Data.Array.ST (runSTUArray)
+import Data.Array.Unboxed
+import Data.Array.ST
 import Data.Bits
 import Data.Word
 import Iron.Base.Color

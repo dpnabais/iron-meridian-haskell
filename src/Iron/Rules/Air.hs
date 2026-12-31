@@ -6,7 +6,7 @@ module Iron.Rules.Air
 
 import Control.Monad
 import Control.Monad.State.Strict
-import Data.Array.Base
+import Data.Array.Unboxed
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import Data.Word

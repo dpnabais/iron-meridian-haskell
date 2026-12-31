@@ -6,8 +6,8 @@ module Iron.Draw.Model
 
 import Control.Monad
 import Control.Monad.ST
-import Data.Array.Base
-import Data.Array.ST (runSTUArray)
+import Data.Array.Unboxed hiding (range)
+import Data.Array.ST hiding (range)
 import Data.Bits
 import Data.Word
 import Iron.Base.Color

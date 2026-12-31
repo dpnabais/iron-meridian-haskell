@@ -2,7 +2,7 @@
 module Iron.Draw.AirView (drawAir) where
 
 import Control.Monad
-import Data.Array.Base
+import Data.Array.Unboxed
 import Iron.Base.Color
 import Iron.Base.Maths
 import Iron.Draw.Art
@@ -14,7 +14,7 @@ import Iron.Rules.Scenery
 import Iron.Rules.Types
 
 scenery :: Air -> Canvas -> Int -> Paint ()
-scenery a c scroll = when (numElements (aBg a) > 0) $
+scenery a c scroll = when (snd (bounds (aBg a)) > 0) $
   plot (clip c 0 0 fieldW screenH) $ \y ->
     let !by = ((y + off) `rem` bgH) * fieldW
         !cy = ((y + co) `rem` bgH) * fieldW

@@ -3,15 +3,15 @@ module Iron.System.Run (run) where
 
 import Control.Monad
 import Control.Monad.State.Strict
+import Data.Array.Storable
 import Data.Foldable
 import Data.IORef
 import Data.Maybe
 import qualified Data.Sequence as Seq
-import Foreign.Marshal.Alloc
 import Iron.Draw.Art
-import Iron.Draw.Screen
 import Iron.Draw.Canvas (bigC)
 import Iron.Draw.Pixels (newCanvas, pixels, runPaint)
+import Iron.Draw.Screen
 import Iron.Draw.Screens
 import Iron.Rules.Air
 import Iron.Rules.Bot
@@ -35,7 +35,7 @@ run plat = do
   platPresent plat (pixels c)
   let !art = newArt
   synth <- newSynth
-  pcm <- mallocBytes (soundBuffer * 2)
+  pcm <- newArray (0, soundBuffer - 1) 0
   seed <- platSeed plat
   bot <- platBot plat
   saved <- platLoad plat
@@ -55,7 +55,7 @@ run plat = do
         let sounds = toList (gSnd g2) ++ toList (tSnd (gTac g2))
         forM_ sounds (play synth)
         n <- if gBlind g2 then pure 0 else min soundBuffer <$> platAudioNeed plat
-        when (n > 0) $ render synth pcm n >> platAudioPush plat pcm n
+        when (n > 0) $ render synth pcm n >> withStorableArray pcm (\p -> platAudioPush plat p n)
         platPresent plat (pixels c)
         pure $! if null sounds then g2 else g2 {gSnd = Seq.empty, gTac = (gTac g2) {tSnd = Seq.empty}}
       load g

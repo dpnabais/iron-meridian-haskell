@@ -4,12 +4,10 @@ module Main (main) where
 import Control.Exception
 import Control.Monad
 import Control.Monad.State.Strict
-import Data.IORef
-import Data.Int
-import Data.List (nub)
+import Data.Array.Storable
+import Data.List (isPrefixOf, nub)
 import Data.Maybe
 import qualified Data.Sequence as Seq
-import Foreign.Marshal.Array
 import Iron.Draw.Canvas (splitLines)
 import Iron.Draw.TacView (tileAt)
 import Iron.Rules.Air
@@ -59,6 +57,22 @@ campaign level m = execState (startCampaign level >> m) (newGame 3)
 noKeys, firing :: Input
 noKeys = inputFrom (const Up) (0, 0) 0
 firing = inputFrom (\k -> if k == kSpace then Held else Up) (0, 0) 0
+
+-- | A line of code without its comment.
+uncomment :: String -> String
+uncomment l = case l of
+  '-' : '-' : _ -> ""
+  c : cs -> c : uncomment cs
+  [] -> ""
+
+-- | Every Haskell file below a folder.
+sources :: FilePath -> IO [FilePath]
+sources dir = do
+  names <- listDirectory dir
+  concat <$> forM names (\n -> do
+    let path = dir </> n
+    isDir <- doesDirectoryExist path
+    if isDir then sources path else pure [path | takeExtension n == ".hs"])
 
 tests :: [(String, IO ())]
 tests =
@@ -226,12 +240,9 @@ tests =
         s <- newSynth
         setSong s k
         forM_ [minBound .. maxBound] (play s)
-        loudest <- newIORef (0 :: Int)
-        allocaArray 22050 $ \p -> do
-          render s p 22050
-          xs <- peekArray 22050 p :: IO [Int16]
-          writeIORef loudest (maximum (map (abs . fromIntegral) xs))
-        loud <- readIORef loudest
+        buffer <- newArray (0, 22049) 0
+        render s buffer 22050
+        loud <- maximum . map (abs . fromIntegral) <$> getElems buffer :: IO Int
         check ("song " ++ show k ++ " peaks at " ++ show loud) (loud > 2000 && loud < 32000)
     )
   , ( "a downed merc is saved by victory and lost in defeat"
@@ -247,6 +258,35 @@ tests =
               finishGround
         check "merc" ((mState (merc g (MercId 0)) == Hired) == won)
         check "sector" (sOurs (sector g (sectorAt 1 2)) == won)
+    )
+  , ( "every module keeps to its layer"
+    , do
+        files <- sources "src/Iron"
+        forM_ files $ \file -> do
+          code <- lines <$> readFile file
+          let layer = takeWhile (/= '/') (drop (length "src/Iron/") file)
+              imports = [name | l <- code, "import " `isPrefixOf` l, name <- take 1 (filter (/= "qualified") (drop 1 (words l)))]
+              from wanted = [i | i <- imports, any (`isPrefixOf` i) wanted]
+              none what found = check (file ++ " may not use " ++ what ++ ": " ++ show found) (null found)
+              rawMemory = ["Foreign", "Data.Array.Base", "Data.Array.Storable", "System.", "GHC."]
+              io = [l | l <- code, "IO" `elem` words (map (\c -> if c `elem` "()[]," then ' ' else c) (uncomment l))]
+          case layer of
+            "Base" -> none "other layers" (from ["Iron.Rules", "Iron.Draw", "Iron.System"])
+            "Rules" -> none "drawing or the system" (from ["Iron.Draw", "Iron.System"])
+            "Draw" -> none "the system" (from ["Iron.System"])
+            "System" -> pure ()
+            _ -> check (file ++ " belongs to no layer") False
+          unless (layer == "System" || file == "src/Iron/Draw/Pixels.hs") $ do
+            none "raw memory or the system" (from rawMemory)
+            none "IO" io
+          unless (layer == "System" || file == "src/Iron/Base/Maths.hs") $
+            none "foreign functions" [l | l <- code, "foreign " `isPrefixOf` l]
+          -- the flight and the ground battle know neither each other nor the campaign around them
+          when ("src/Iron/Rules/Tac" `isPrefixOf` file) $ none "the flight or the campaign" (from ["Iron.Rules.Air", "Iron.Rules.Game"])
+          when (file == "src/Iron/Rules/Air.hs") $ none "the battle or the campaign" (from ["Iron.Rules.Tac", "Iron.Rules.Game"])
+          -- the frame itself is only handed out to the shapes and the main loop
+          unless (layer == "System" || file == "src/Iron/Draw/Canvas.hs") $
+            none "the picture's memory" (from ["Iron.Draw.Pixels"])
     )
   , ( "long text wraps inside its box"
     , forM_ mercIds $ \m -> do

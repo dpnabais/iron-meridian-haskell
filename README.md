@@ -1,6 +1,6 @@
 # Iron Meridian, the Haskell version
 
-The same game as `../iron-meridian`, rewritten completely in Haskell. A campaign in the spirit of two
+The same game as [Iron Meridian](https://github.com/dpnabais/iron-meridian), rewritten completely in Haskell. A campaign in the spirit of two
 90s classics: the vertical shoot 'em up *Tyrian* and the strategy and turn-based tactics of *Jagged
 Alliance 2*. All code, art, music and names are original.
 
@@ -48,21 +48,87 @@ This version keeps its own save file, so it does not touch one from the original
 
 ## The code
 
-Everything is Haskell and only needs the libraries that come with GHC. There are no C files: the window,
-input and sound code calls each system's own libraries through Haskell's foreign function interface.
+Everything is Haskell and only needs the libraries that come with GHC. There are no C files. It was
+written by an AI, Claude, so the layout below aims to let a reader check what the code *can* do without
+having to read all of it.
 
-| Module | |
+```mermaid
+flowchart TD
+  subgraph System["System: the only layer that can reach the computer"]
+    Run["Run<br>main loop"] --> Plat["Plat<br>window, input, sound device, files"]
+    Run --> Audio["Audio<br>synthesiser"]
+  end
+  subgraph Draw["Draw: can only paint"]
+    Screens["Screens<br>menus"] --> AirView
+    Screens --> TacView
+  end
+  subgraph Rules["Rules: pure functions"]
+    Save --> Game
+    Bot --> Game
+    Game["Game<br>the campaign"] --> Air["Air<br>the flight"]
+    Game --> Tac["Tac<br>the ground battle"]
+  end
+  Run --> Screens
+  Run --> Save
+  Run --> Bot
+  Screens --> Game
+  AirView --> Air
+  TacView --> Tac
+```
+
+An arrow means "knows about". What is missing matters as much:
+
+- **The flight and the ground battle do not know each other**, nor the campaign around them. A bug in one
+  is never caused by the other.
+- **Rules cannot do anything but compute.** No `IO`, no files, no screen, no sound. They leave the names of
+  sounds in a list, and the main loop plays them.
+- **Drawing can only draw.** `Paint` is `IO` with everything but writing pixels taken away, and every pixel
+  is checked against the edges of the picture. Menus run in `Screen`, which adds changing the campaign.
+- **Choices are types.** A weapon, a wall and a soldier are not numbers, so mixing them up does not compile.
+
+The compiler enforces the last three. The test "every module keeps to its layer" enforces the arrows.
+
+| Layer | Modules |
 |---|---|
-| `Iron.Game`, `Iron.Data`, `Iron.Save` | the campaign, its fixed facts, and save files |
-| `Iron.Air` | the shooter |
-| `Iron.Tac`, `Iron.TacView` | ground battle rules and AI; drawing and orders |
-| `Iron.Screens`, `Iron.Run` | menus and the main loop |
-| `Iron.Canvas`, `Iron.Model`, `Iron.Art`, `Iron.Font` | the software renderer and the sprite modeller |
-| `Iron.Audio` | the synthesiser and songs |
-| `Iron.Plat.Mac`, `.Windows`, `.Linux`, `.Headless` | one layer per system, and a windowless one for tests |
+| `Iron.Base` | `Maths`, `Rng`, `Color`: arithmetic. `Maths` calls `atan2f` and `exp2f` from the C maths library. |
+| `Iron.Rules` | `Types` the vocabulary, `Data` the fixed facts, `Input`, `Grid`, then `Air`, `Tac`, `Game`, `Save`, `Bot` and `Scenery` |
+| `Iron.Rules.Tac` | `State`, `Terrain`, `Sight`, `Deploy`, `Orders`, `Turns`: the ground battle in the order to read it |
+| `Iron.Draw` | `Pixels`, `Canvas`, `Font`, `Model`, `Art`: the renderer and sprites; `Screen`, `Screens`, `AirView`, `TacView` |
+| `Iron.System` | `Run`, `Audio`, `Memory`, `Plat` and one module each for `Mac`, `Windows`, `Linux` and `Headless` |
 
-The rules are pure functions and `State` actions, so the same seed and input always give the same game.
-Given both, this version draws exactly the same frames as the original.
+Types used by a single module are defined in that module. Shared ones are in `Iron.Rules.Types`.
+
+### If you are auditing it
+
+Raw memory and calls to the system are in these places only:
+
+- `Iron.Draw.Pixels`: the frame, a 640x360 buffer.
+- `Iron.System.Plat` and the modules below it: the window, input, sound device, save file and settings.
+  Structures that system libraries read are described in `Iron.System.Memory` as named, typed fields that
+  cannot reach past their end.
+- `Iron.System.Run`: hands the finished sound buffer to the sound device.
+
+There is no networking code. A normal game writes one file, its save, in the usual folder for application
+data. On Linux, sound goes to the default ALSA device, which PipeWire and PulseAudio desktops route to
+their own mixer.
+
+The art is modelled by `Iron.Draw.Art` when the game starts. The only image files are the app icon.
+
+The same seed and input always give the same game, and this version draws exactly the same frames as the
+original.
+
+### Settings for playtests
+
+The game reads these environment variables. None of them is needed to play.
+
+| Variable | |
+|---|---|
+| `IRON_SEED`, `IRON_FRAMES` | a fixed seed, and how many frames to run |
+| `IRON_BOT` | 1 to 3 plays easy, normal or hard by itself; 11 to 13 also skips drawing battles |
+| `IRON_LOG` | prints progress |
+| `IRON_HEADLESS=1` | runs without a window; the rest only work with this |
+| `IRON_SHOTS`, `IRON_SHOT_EVERY`, `IRON_OUT` | saves frames as pictures: which ones, how often, and where |
+| `IRON_PCM`, `IRON_SAVE`, `IRON_SCRIPT` | a file for the sound, a save file, and a file of clicks and keys to replay |
 
 ## Building
 
@@ -70,5 +136,3 @@ With GHC 9.12.5 (9.10 or later should also work): `cabal run iron-meridian`, or 
 
 `./build.sh` makes the release packages and lists its steps when run alone. GHC cannot build for another
 system, so the Linux program is compiled on Linux, and the Windows one on Windows or under Wine.
-
-Playtests run without a window when `IRON_HEADLESS=1`; see `src/Iron/Plat/Headless.hs` for the settings.

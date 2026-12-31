@@ -21,13 +21,15 @@ library
         -- arithmetic
         Iron.Base.Color Iron.Base.Maths Iron.Base.Rng
         -- the game itself: pure
-        Iron.Rules.Air Iron.Rules.Bot Iron.Rules.Data Iron.Rules.Game Iron.Rules.Input Iron.Rules.Save
-        Iron.Rules.Scenery Iron.Rules.Tac Iron.Rules.Types
+        Iron.Rules.Air Iron.Rules.Bot Iron.Rules.Data Iron.Rules.Game Iron.Rules.Grid Iron.Rules.Input
+        Iron.Rules.Save Iron.Rules.Scenery Iron.Rules.Types
+        Iron.Rules.Tac Iron.Rules.Tac.Deploy Iron.Rules.Tac.Orders Iron.Rules.Tac.Sight Iron.Rules.Tac.State
+        Iron.Rules.Tac.Terrain Iron.Rules.Tac.Turns
         -- can only draw
         Iron.Draw.AirView Iron.Draw.Art Iron.Draw.Canvas Iron.Draw.Font Iron.Draw.Model Iron.Draw.Pixels
         Iron.Draw.Screen Iron.Draw.Screens Iron.Draw.TacView
         -- the window, sound, files and main loop
-        Iron.System.Audio Iron.System.Plat Iron.System.Plat.Headless Iron.System.Run
+        Iron.System.Audio Iron.System.Memory Iron.System.Plat Iron.System.Plat.Headless Iron.System.Run
     if os(darwin)
         exposed-modules: Iron.System.Plat.Mac
         frameworks:      Cocoa QuartzCore AudioToolbox
