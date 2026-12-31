@@ -1,6 +1,6 @@
 -- | Linux: an X11 window (also under XWayland) and ALSA sound, both opened at run time so that the
 -- program starts without either library being linked in.
-module Iron.Plat.Linux (openWindow) where
+module Iron.System.Plat.Linux (openWindow) where
 
 import Control.Exception
 import Control.Monad
@@ -10,9 +10,11 @@ import Data.Int
 import Data.Word
 import Foreign hiding (void)
 import Foreign.C
-import Iron.Audio (sampleRate)
-import Iron.Canvas
-import Iron.Plat
+import Iron.Base.Maths
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
+import Iron.System.Audio (sampleRate)
+import Iron.System.Plat
 import System.Directory
 import System.Exit
 import System.FilePath

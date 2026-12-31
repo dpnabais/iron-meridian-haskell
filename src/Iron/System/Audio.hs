@@ -1,5 +1,5 @@
 -- | The built-in synthesiser: twenty voices, an echo, sound effects and four songs.
-module Iron.Audio (Synth, newSynth, play, setSong, toggleMusic, render, sampleRate) where
+module Iron.System.Audio (Synth, newSynth, play, setSong, toggleMusic, render, sampleRate) where
 
 import Control.Monad
 import Data.Array.Base (unsafeAt)
@@ -12,8 +12,8 @@ import Foreign.Marshal.Alloc
 import Foreign.Marshal.Utils (fillBytes)
 import Foreign.Ptr
 import Foreign.Storable
-import Iron.Data
-import Iron.Rng
+import Iron.Base.Maths
+import Iron.Rules.Data
 
 sampleRate :: Int
 sampleRate = 22050

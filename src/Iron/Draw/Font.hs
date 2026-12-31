@@ -1,5 +1,5 @@
 -- | A 5x7 bitmap font for ASCII 32..126: five columns per glyph, low bit at the top.
-module Iron.Font (fontColumn) where
+module Iron.Draw.Font (fontColumn) where
 
 import Data.Array.Base (unsafeAt)
 import Data.Array.Unboxed

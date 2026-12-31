@@ -1,6 +1,6 @@
 -- | Turning a campaign into numbers and back, with a version and a checksum.
 -- The layout matches the original game, so a save file copied from it can be continued here.
-module Iron.Save (pack, unpack, saveLength) where
+module Iron.Rules.Save (pack, unpack, saveLength) where
 
 import Control.Monad
 import Control.Monad.State.Strict
@@ -9,9 +9,9 @@ import Data.Foldable
 import Data.Int
 import qualified Data.Sequence as Seq
 import Data.Word
-import Iron.Game
-import Iron.Rng
-import Iron.Types
+import Iron.Base.Rng
+import Iron.Rules.Game
+import Iron.Rules.Types
 
 version :: Int
 version = 3

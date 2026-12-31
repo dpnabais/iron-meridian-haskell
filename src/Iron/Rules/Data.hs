@@ -1,5 +1,5 @@
 -- | Fixed facts: the island, weapons, soldiers for hire and shop prices.
-module Iron.Data where
+module Iron.Rules.Data where
 
 import Data.Array
 import Data.Array.Unboxed (UArray)

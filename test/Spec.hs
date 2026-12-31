@@ -11,17 +11,18 @@ import Data.List (nub)
 import Data.Maybe
 import qualified Data.Sequence as Seq
 import Foreign.Marshal.Array
-import Iron.Air
-import Iron.Art
-import Iron.Audio
-import Iron.Canvas (Input, inputFromKeys, kSpace, splitLines)
-import Iron.Data
-import Iron.Game
-import Iron.Plat
-import Iron.Save
-import Iron.Tac
-import Iron.TacView (tileAt)
-import Iron.Types
+import Iron.Draw.Art
+import Iron.Draw.Canvas
+import Iron.Draw.TacView (tileAt)
+import Iron.Rules.Air
+import Iron.Rules.Data
+import Iron.Rules.Game
+import Iron.Rules.Input
+import Iron.Rules.Save
+import Iron.Rules.Tac
+import Iron.Rules.Types
+import Iron.System.Audio
+import Iron.System.Plat
 import System.Directory
 import System.Exit
 import System.FilePath

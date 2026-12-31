@@ -1,5 +1,5 @@
 -- | Every sprite in the game, modelled once at start-up.
-module Iron.Art
+module Iron.Draw.Art
   ( Art (..), newArt, ship, groundTile, objSprite, manSprite
   , ShipSprite (..), Pose (..), dirX, dirY
   , oNone, oWall, oWindow, oDoor, oTree, oCrate, oBags, oRock, oBush, oRubble, oBarrel
@@ -13,10 +13,11 @@ import Data.Array.Unboxed (UArray)
 import qualified Data.Array.Unboxed as U
 import Data.Bits
 import Data.Word
-import Iron.Canvas
-import Iron.Data
-import Iron.Model
-import Iron.Rng
+import Iron.Base.Color
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Draw.Model
+import Iron.Rules.Data
 
 data ShipSprite
   = SPlayer | SBank | SDrone | SFighter | SBomber | SDart | SGunship | STurret

@@ -1,5 +1,5 @@
 -- | Drawing the ground battle, and turning clicks and keys into orders.
-module Iron.TacView (tileAt, drawTac, inputTac, armAct) where
+module Iron.Draw.TacView (tileAt, drawTac, inputTac, armAct) where
 
 import Control.Monad
 import Control.Monad.State.Strict
@@ -7,12 +7,15 @@ import Data.Array.Unboxed hiding (range)
 import Data.Maybe
 import qualified Data.Sequence as Seq
 import Data.Word
-import Iron.Art
-import Iron.Canvas
-import Iron.Data
-import Iron.Model
-import Iron.Rng
-import Iron.Tac
+import Iron.Base.Color
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Draw.Art
+import Iron.Draw.Canvas
+import Iron.Draw.Model
+import Iron.Rules.Data
+import Iron.Rules.Input
+import Iron.Rules.Tac
 
 -- | The height of the battlefield above the command bar.
 fieldH :: Int
@@ -59,19 +62,19 @@ pos t u
     x = i2f (uX u) + i2f (uFx u - uX u) * k
     y = i2f (uY u) + i2f (uFy u - uY u) * k
 
-diamond :: Canvas -> Int -> Int -> Color -> Int -> IO ()
+diamond :: Canvas -> Int -> Int -> Color -> Int -> Paint ()
 diamond c x y col k = range 0 16 $ \j -> do
   let w = 16 - abs (2 * j - 15)
   rectMix c (x + 16 - w) (y + j) (w * 2) 1 col k
 
-diamondEdge :: Canvas -> Int -> Int -> Color -> IO ()
+diamondEdge :: Canvas -> Int -> Int -> Color -> Paint ()
 diamondEdge c x y col = do
   line c (x + 15) y x (y + 8) col
   line c (x + 16) y (x + 31) (y + 8) col
   line c x (y + 8) (x + 15) (y + 15) col
   line c (x + 31) (y + 8) (x + 16) (y + 15) col
 
-drawMan :: Tac -> Art -> Canvas -> Int -> Unit -> IO ()
+drawMan :: Tac -> Art -> Canvas -> Int -> Unit -> Paint ()
 drawMan t art c ticks u = do
   let (x, y) = pos t u
       team = if uTeam u == Regime && uElite u then 3 else fromEnum (uTeam u)
@@ -87,7 +90,7 @@ drawMan t art c ticks u = do
     rect c (x - 8) (y - 35) (max (uHp u * 16 `quot` max (uMaxHp u) 1) 1) 1 (case uTeam u of Regime -> 0xff4838; Militia -> 0x60a0ff; Mercs -> 0x70e050)
     when (uTeam u == Regime && not (uAlert u) && even (ticks `quot` 20)) $ textC c x (y - 46) "z" 0xa0a0a0
 
-drawTac :: Tac -> Art -> Canvas -> Input -> Int -> IO ()
+drawTac :: Tac -> Art -> Canvas -> Input -> Int -> Paint ()
 drawTac t art c0 i ticks = do
   let c = clip c0 0 0 screenW fieldH
       (hx, hy) = tileAt t (iMx i) (iMy i)

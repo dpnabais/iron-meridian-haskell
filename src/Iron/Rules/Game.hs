@@ -1,5 +1,5 @@
 -- | The campaign: money, sectors, the clock, the regime's moves, and how battles start and end.
-module Iron.Game
+module Iron.Rules.Game
   ( Game (..), Mode (..), Campaign
   , newGame, startCampaign, newMerc, distHome, home, capital, say, sfx, day, isNight, neighbours
   , squad, merc, sector, onMerc, onSector, onShip, onTac, teamSize, payroll, income, held, samCover, threat
@@ -13,11 +13,12 @@ import Data.Foldable
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import Data.Word
-import Iron.Air
-import Iron.Data
-import Iron.Rng
-import Iron.Tac
-import Iron.Types
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Rules.Air
+import Iron.Rules.Data
+import Iron.Rules.Tac
+import Iron.Rules.Types
 
 data Mode = MTitle | MMap | MHangar | MArmory | MHire | MBrief | MAir | MGround | MReport | MLost | MWon | MHelp
   deriving (Eq, Enum, Show)

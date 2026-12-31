@@ -1,12 +1,11 @@
 -- | A small deterministic generator and value noise, so a seed replays the same battle.
-module Iron.Rng
+module Iron.Base.Rng
   ( Rng (..), newRng, nextR, belowR, rangeR, chanceR, unitR, spreadR, hash2, noise, fbm
-  , i2f, trunc, floorI, roundI, sinf, cosf, atan2f, expf, powf, exp2f
-  , imin, imax, iclamp, sgn
   ) where
 
 import Data.Bits
 import Data.Word
+import Iron.Base.Maths
 
 newtype Rng = Rng {rngWord :: Word32} deriving (Eq, Show)
 
@@ -79,46 +78,3 @@ fbm x y per seed =
     + noise (x * 4) (y * 4) (per * 4) (seed + 23) * 0.14
     + noise (x * 8) (y * 8) (per * 8) (seed + 37) * 0.08
 
-i2f :: Int -> Float
-i2f = fromIntegral
-{-# INLINE i2f #-}
-
-trunc :: Float -> Int
-trunc = truncate
-{-# INLINE trunc #-}
-
-floorI :: Float -> Int
-floorI x = let t = truncate x :: Int in if i2f t > x then t - 1 else t
-{-# INLINE floorI #-}
-
--- | Rounds halves away from zero ('round' would go to the even neighbour).
-roundI :: Float -> Int
-roundI x
-  | i2f t == x = t
-  | abs (x - i2f t) >= 0.5 = if x < 0 then t - 1 else t + 1
-  | otherwise = t
-  where
-    t = truncate x :: Int
-{-# INLINE roundI #-}
-
-sinf, cosf, expf :: Float -> Float
-sinf = sin
-cosf = cos
-expf = exp
-
-powf :: Float -> Float -> Float
-powf = (**)
-
-foreign import ccall unsafe "math.h atan2f" atan2f :: Float -> Float -> Float
-
-foreign import ccall unsafe "math.h exp2f" exp2f :: Float -> Float
-
-imin, imax :: Int -> Int -> Int
-imin = min
-imax = max
-
-iclamp :: Int -> Int -> Int -> Int
-iclamp a lo hi = max lo (min a hi)
-
-sgn :: Int -> Int
-sgn = signum

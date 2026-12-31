@@ -1,5 +1,5 @@
 -- | The main loop: input, one frame of the game, sound, picture.
-module Iron.Run (run) where
+module Iron.System.Run (run) where
 
 import Control.Monad
 import Control.Monad.State.Strict
@@ -8,17 +8,20 @@ import Data.IORef
 import Data.Maybe
 import qualified Data.Sequence as Seq
 import Foreign.Marshal.Alloc
-import Iron.Air
-import Iron.Art
-import Iron.Audio
-import Iron.Bot
-import Iron.Canvas
-import Iron.Game
-import Iron.Plat
-import Iron.Save
-import Iron.Screens
-import Iron.Tac
-import Iron.Types
+import Iron.Draw.Art
+import Iron.Draw.Screen
+import Iron.Draw.Canvas (bigC)
+import Iron.Draw.Pixels (newCanvas, pixels, runPaint)
+import Iron.Draw.Screens
+import Iron.Rules.Air
+import Iron.Rules.Bot
+import Iron.Rules.Game
+import Iron.Rules.Input
+import Iron.Rules.Save
+import Iron.Rules.Tac
+import Iron.Rules.Types
+import Iron.System.Audio
+import Iron.System.Plat
 
 -- | The most samples ever rendered at once.
 soundBuffer :: Int
@@ -28,8 +31,8 @@ run :: Plat -> IO ()
 run plat = do
   c <- newCanvas
   -- show something while the art is being modelled
-  bigC c 320 160 "IRON MERIDIAN" 4 0xffe0a0 0xa04010
-  platPresent plat (cPx c)
+  runPaint $ bigC c 320 160 "IRON MERIDIAN" 4 0xffe0a0 0xa04010
+  platPresent plat (pixels c)
   let !art = newArt
   synth <- newSynth
   pcm <- mallocBytes (soundBuffer * 2)
@@ -47,13 +50,13 @@ run plat = do
         let (i, g1) = if gBot g > 0 then runState (botStep i0) g else (i0, g)
         when (hit i kF11) $ platToggleFull plat
         when (hit i (letter 'M')) $ toggleMusic synth
-        g2 <- runScreen (drawScreen (View art c i)) g1 {gT = gT g1 + 1} >>= load >>= store
+        g2 <- runPaint (runScreen (drawScreen (View art c i)) g1 {gT = gT g1 + 1}) >>= load >>= store
         changed g2
         let sounds = toList (gSnd g2) ++ toList (tSnd (gTac g2))
         forM_ sounds (play synth)
         n <- if gBlind g2 then pure 0 else min soundBuffer <$> platAudioNeed plat
         when (n > 0) $ render synth pcm n >> platAudioPush plat pcm n
-        platPresent plat (cPx c)
+        platPresent plat (pixels c)
         pure $! if null sounds then g2 else g2 {gSnd = Seq.empty, gTac = (gTac g2) {tSnd = Seq.empty}}
       load g
         | gWantLoad g = do

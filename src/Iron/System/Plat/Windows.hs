@@ -1,5 +1,5 @@
 -- | Windows: a Win32 window scaled by GDI, and waveOut sound.
-module Iron.Plat.Windows (openWindow) where
+module Iron.System.Plat.Windows (openWindow) where
 
 import Control.Monad
 import Data.Bits
@@ -8,9 +8,10 @@ import Data.Int
 import Data.Word
 import Foreign hiding (void)
 import Foreign.C
-import Iron.Audio (sampleRate)
-import Iron.Canvas
-import Iron.Plat
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
+import Iron.System.Audio (sampleRate)
+import Iron.System.Plat
 import System.Directory
 import System.Exit
 import System.FilePath

@@ -1,5 +1,5 @@
 -- | Records shared by the campaign, the shooter and the ground battle, plus sequence helpers.
-module Iron.Types where
+module Iron.Rules.Types where
 
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq

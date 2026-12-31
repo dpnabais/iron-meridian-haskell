@@ -4,7 +4,7 @@
 --
 -- There is no Objective-C here. Methods are called through the runtime's @objc_msgSend@, and the
 -- delegate and view classes are created at start-up with Haskell functions as their methods.
-module Iron.Plat.Mac (openWindow) where
+module Iron.System.Plat.Mac (openWindow) where
 
 import Control.Monad
 import Data.Bits
@@ -13,9 +13,10 @@ import Data.Int
 import Data.Word
 import Foreign hiding (void)
 import Foreign.C
-import Iron.Audio (sampleRate)
-import Iron.Canvas hiding (frame)
-import Iron.Plat
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
+import Iron.System.Audio (sampleRate)
+import Iron.System.Plat
 import System.Directory
 import System.FilePath
 

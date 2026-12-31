@@ -3,15 +3,15 @@
 -- | Iron Meridian: fly the assault, fight the ground war, take back the island.
 module Main (main) where
 
-import Iron.Plat.Headless
-import Iron.Run
+import Iron.System.Plat.Headless
+import Iron.System.Run
 import System.Environment
 #if defined(darwin_HOST_OS)
-import Iron.Plat.Mac (openWindow)
+import Iron.System.Plat.Mac (openWindow)
 #elif defined(mingw32_HOST_OS)
-import Iron.Plat.Windows (openWindow)
+import Iron.System.Plat.Windows (openWindow)
 #else
-import Iron.Plat.Linux (openWindow)
+import Iron.System.Plat.Linux (openWindow)
 #endif
 
 main :: IO ()

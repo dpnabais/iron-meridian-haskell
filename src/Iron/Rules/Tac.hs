@@ -1,7 +1,7 @@
 -- | The rules of the ground battle: terrain, sight, cover, shooting, movement and the regime's AI.
 --
 -- Everything here is pure. A battle is a 'Tac' value and actions run in 'State'.
-module Iron.Tac
+module Iron.Rules.Tac
   ( Tac (..), Unit (..), Team (..), Outcome (..), Act (..), Tracer (..), Lob (..), Blast (..), Float' (..), Battle
   , newTac, mapN, cell, onMap, solid, unit, unitList
   , buildTac, deploy, enlist, los, dist, sees, cover, chance, shotAp, maxAp, grenadeAp, grenadeRange, stepCost
@@ -19,10 +19,11 @@ import Data.Foldable
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import Data.Word
-import Iron.Art
-import Iron.Data
-import Iron.Rng
-import Iron.Types
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Draw.Art
+import Iron.Rules.Data
+import Iron.Rules.Types
 
 -- | The side of the square tactical map.
 mapN :: Int

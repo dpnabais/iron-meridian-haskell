@@ -1,19 +1,20 @@
 -- | An automatic player for soak tests: it runs whole campaigns through the real rules.
-module Iron.Bot (botStep) where
+module Iron.Rules.Bot (botStep) where
 
 import Control.Monad
 import Control.Monad.State.Strict
 import Data.Array.Unboxed
 import Data.Foldable
 import qualified Data.Sequence as Seq
-import Iron.Air
-import Iron.Art (ShipSprite (STurret))
-import Iron.Canvas
-import Iron.Data
-import Iron.Game
-import Iron.Rng
-import Iron.Tac
-import Iron.Types
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Draw.Art (ShipSprite (STurret))
+import Iron.Rules.Air
+import Iron.Rules.Data
+import Iron.Rules.Game
+import Iron.Rules.Input
+import Iron.Rules.Tac
+import Iron.Rules.Types
 
 -- | Acts on the campaign directly, and returns the input it would press this frame.
 botStep :: Input -> Campaign Input

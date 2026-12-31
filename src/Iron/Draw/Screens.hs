@@ -1,41 +1,30 @@
 -- | Every screen of the campaign, drawn and handled in immediate mode.
-module Iron.Screens (View (..), Screen, runScreen, drawScreen) where
+module Iron.Draw.Screens (View (..), drawScreen) where
 
 import Control.Monad
-import Control.Monad.Except
 import Control.Monad.State.Strict
 import Data.Array.Base (unsafeAt)
 import Data.Bits
 import Data.Foldable
 import qualified Data.Sequence as Seq
-import Iron.Air
-import Iron.Art
-import Iron.Canvas
-import Iron.Data
-import Iron.Game
-import Iron.Model
-import Iron.Rng
-import Iron.Tac
-import Iron.TacView
-import Iron.Types
+import Iron.Base.Color
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Draw.AirView
+import Iron.Draw.Art
+import Iron.Draw.Canvas
+import Iron.Draw.Model
+import Iron.Draw.Screen
+import Iron.Draw.TacView
+import Iron.Rules.Air
+import Iron.Rules.Data
+import Iron.Rules.Game
+import Iron.Rules.Input
+import Iron.Rules.Tac
+import Iron.Rules.Types
 
 -- | What a screen draws with and reads from.
 data View = View {vArt :: !Art, vC :: !Canvas, vIn :: !Input}
-
--- | A screen may leave early with 'done' once a click has changed what is showing.
-type Screen = ExceptT () (StateT Game IO)
-
-runScreen :: Screen () -> Game -> IO Game
-runScreen s = execStateT (runExceptT s)
-
-done :: Screen a
-done = throwError ()
-
-draw :: IO a -> Screen a
-draw = liftIO
-
-campaign :: Campaign a -> Screen a
-campaign m = state (runState m)
 
 -- | A button that runs an action when it is clicked.
 onButton :: View -> Int -> Int -> Int -> Int -> String -> Bool -> Screen () -> Screen ()
@@ -68,13 +57,13 @@ backdrop v = do
   t <- gets gT
   let m = artMap (vArt v)
       w = sprW m
-  draw $ range 0 screenH $ \y -> do
+  draw $ plot (vC v) $ \y ->
     let !ry = (y * 5 `quot` 7) * w
-    range 0 screenW $ \x -> do
-      -- drift there and back so the island never shows a seam
-      let !u = (x * 5 `quot` 8 + t `quot` 12) `rem` (w * 2)
-          !p = unsafeAt (sprPx m) (ry + if u < w then u else w * 2 - 1 - u)
-      pokePx (vC v) (y * screenW + x) (mix (p .&. 0xffffff) 0x060a10 176)
+     in \x ->
+          -- drift there and back so the island never shows a seam
+          let !u = (x * 5 `quot` 8 + t `quot` 12) `rem` (w * 2)
+              !p = unsafeAt (sprPx m) (ry + if u < w then u else w * 2 - 1 - u)
+           in mix (p .&. 0xffffff) 0x060a10 176
 
 header :: View -> Screen ()
 header v = do
@@ -167,7 +156,7 @@ helpScreen v = do
   orKey v (hit (vIn v) kEsc) 540 322 70 16 "BACK" True $ modify' $ \h -> h {gMode = gBack h}
 
 -- | A little picture of what a sector holds.
-icon :: Canvas -> Char -> Int -> Int -> IO ()
+icon :: Canvas -> Char -> Int -> Int -> Paint ()
 icon c k x y = case k of
   't' -> houses 0xb04830
   'H' -> houses 0x4080d0

@@ -1,5 +1,5 @@
 -- | What the game asks of an operating system, and the parts every system shares.
-module Iron.Plat
+module Iron.System.Plat
   ( Plat (..)
   , Keys, newKeys, keyEvent, releaseAll, setMouse, mouseOut, setWheel, snapshot
   , fit, newPacer, frameLimit, fileSave, fileLoad, envInt, noteTo
@@ -9,17 +9,17 @@ import Control.Exception
 import Control.Monad
 import Data.Array.IO
 import Data.Array.Unboxed
+import Data.Bits
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.Bits
 import Data.IORef
 import Data.Int
 import Data.Maybe
 import Data.Word
 import Foreign.Ptr
 import GHC.Clock (getMonotonicTimeNSec)
-import Iron.Canvas (screenH, screenW)
+import Iron.Draw.Pixels (screenH, screenW)
 import System.Directory
 import System.Environment
 import System.FilePath

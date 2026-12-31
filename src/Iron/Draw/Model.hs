@@ -1,5 +1,5 @@
 -- | Sprites, and the height-field modeller that sculpts them from simple solids.
-module Iron.Model
+module Iron.Draw.Model
   ( Sprite (..), emptySprite, spriteFrom, paintSprite, at, blit, blitC, shadow, blitMix
   , Shape, ell, slab, pair, wing, limb, model
   ) where
@@ -10,8 +10,9 @@ import Data.Array.Base
 import Data.Array.ST (runSTUArray)
 import Data.Bits
 import Data.Word
-import Iron.Canvas
-import Iron.Rng
+import Iron.Base.Color
+import Iron.Base.Maths
+import Iron.Draw.Canvas
 
 -- | Pixel 0 is transparent; the others carry 0xff in the top byte.
 data Sprite = Sprite {sprW, sprH :: !Int, sprPx :: !(UArray Int Word32)}
@@ -40,17 +41,17 @@ at s x y
 {-# INLINE at #-}
 
 -- | Visits the opaque pixels.
-eachPixel :: Sprite -> (Int -> Int -> Color -> IO ()) -> IO ()
+eachPixel :: Sprite -> (Int -> Int -> Color -> Paint ()) -> Paint ()
 eachPixel s f = range 0 (sprH s) $ \j -> range 0 (sprW s) $ \i -> do
   let !p = unsafeAt (sprPx s) (j * sprW s + i)
   when (p /= 0) (f i j (p .&. 0xffffff))
 {-# INLINE eachPixel #-}
 
-blit :: Canvas -> Sprite -> Int -> Int -> IO ()
+blit :: Canvas -> Sprite -> Int -> Int -> Paint ()
 blit c s x y = eachPixel s $ \i j p -> dot c (x + i) (y + j) p
 
 -- | A centred blit, tinted by flash/256.
-blitC :: Canvas -> Sprite -> Int -> Int -> Color -> Int -> IO ()
+blitC :: Canvas -> Sprite -> Int -> Int -> Color -> Int -> Paint ()
 blitC c s cx cy tint flash
   | flash > 0 = eachPixel s $ \i j p -> dot c (x + i) (y + j) (mix p tint flash)
   | otherwise = blit c s x y
@@ -59,10 +60,10 @@ blitC c s cx cy tint flash
     y = cy - sprH s `quot` 2
 
 -- | The sprite's silhouette blended toward a colour.
-shadow :: Canvas -> Sprite -> Int -> Int -> Color -> Int -> IO ()
+shadow :: Canvas -> Sprite -> Int -> Int -> Color -> Int -> Paint ()
 shadow c s x y col t = eachPixel s $ \i j _ -> dotMix c (x + i) (y + j) col t
 
-blitMix :: Canvas -> Sprite -> Int -> Int -> Int -> IO ()
+blitMix :: Canvas -> Sprite -> Int -> Int -> Int -> Paint ()
 blitMix c s x y t = eachPixel s $ \i j p -> dotMix c (x + i) (y + j) p t
 
 -- Modelling -----------------------------------------------------------------
