@@ -1,0 +1,46 @@
+cabal-version:      2.4
+name:               iron-meridian
+version:            1.0.0
+synopsis:           Fly the assault, fight the ground war, take back the island
+category:           Game
+build-type:         Simple
+extra-doc-files:    README.md
+extra-source-files: assets/icon.png assets/icon.ico
+
+common shared
+    default-language:   GHC2021
+    default-extensions: LambdaCase StrictData
+    ghc-options:        -O2 -Wall -Wno-name-shadowing -Wno-x-partial
+    -- only libraries that come with GHC
+    build-depends:      base >=4.20 && <5, array, bytestring, containers, directory, filepath, mtl
+
+library
+    import:             shared
+    hs-source-dirs:     src
+    exposed-modules:
+        Iron.Air Iron.Art Iron.Audio Iron.Bot Iron.Canvas Iron.Data Iron.Font Iron.Game Iron.Model
+        Iron.Plat Iron.Plat.Headless Iron.Rng Iron.Run Iron.Save Iron.Screens Iron.Tac Iron.TacView Iron.Types
+    if os(darwin)
+        exposed-modules: Iron.Plat.Mac
+        frameworks:      Cocoa QuartzCore AudioToolbox
+    elif os(windows)
+        exposed-modules: Iron.Plat.Windows
+        extra-libraries: user32 gdi32 winmm
+    else
+        exposed-modules: Iron.Plat.Linux
+        build-depends:   unix
+
+executable iron-meridian
+    import:         shared
+    main-is:        Main.hs
+    hs-source-dirs: app
+    build-depends:  iron-meridian
+    if os(windows)
+        ghc-options: -optl-mwindows
+
+test-suite spec
+    import:         shared
+    type:           exitcode-stdio-1.0
+    main-is:        Spec.hs
+    hs-source-dirs: test
+    build-depends:  iron-meridian
