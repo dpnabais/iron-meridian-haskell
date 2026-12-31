@@ -19,8 +19,8 @@ scenery a c scroll = when (numElements (aBg a) > 0) $
     let !by = ((y + off) `rem` bgH) * fieldW
         !cy = ((y + co) `rem` bgH) * fieldW
      in \x ->
-          let !p = unsafeAt (aBg a) (by + x)
-              !w = fromIntegral (unsafeAt (aCloud a) (cy + x)) :: Int
+          let !p = (aBg a) ! (by + x)
+              !w = fromIntegral ((aCloud a) ! (cy + x)) :: Int
            in if w > 0 then mix p 0xdfe8f0 w else p
   where
     !off = (bgH - scroll `rem` bgH) `rem` bgH

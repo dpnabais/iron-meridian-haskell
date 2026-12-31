@@ -3,7 +3,7 @@ module Iron.Draw.Screens (View (..), drawScreen) where
 
 import Control.Monad
 import Control.Monad.State.Strict
-import Data.Array.Base (unsafeAt)
+import Data.Array.Unboxed ((!))
 import Data.Bits
 import Data.Foldable
 import Data.Maybe
@@ -63,7 +63,7 @@ backdrop v = do
      in \x ->
           -- drift there and back so the island never shows a seam
           let !u = (x * 5 `quot` 8 + t `quot` 12) `rem` (w * 2)
-              !p = unsafeAt (sprPx m) (ry + if u < w then u else w * 2 - 1 - u)
+              !p = (sprPx m) ! (ry + if u < w then u else w * 2 - 1 - u)
            in mix (p .&. 0xffffff) 0x060a10 176
 
 header :: View -> Screen ()

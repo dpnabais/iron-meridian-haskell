@@ -6,7 +6,6 @@ module Iron.Draw.Art
   ) where
 
 import Data.Array
-import Data.Array.Base (unsafeAt)
 import Data.Array.Unboxed (UArray)
 import qualified Data.Array.Unboxed as U
 import Data.Bits
@@ -271,7 +270,7 @@ leafy :: Word32 -> Sprite -> Sprite
 leafy seed s = s {sprPx = U.listArray (0, n - 1) (map speckle [0 .. n - 1])}
   where
     n = sprW s * sprH s
-    speckle i = case unsafeAt (sprPx s) i of
+    speckle i = case sprPx s U.! i of
       0 -> 0
       p -> shade (p .&. 0xffffff) (190 + fromIntegral (hash2 (i `rem` 61) (i `quot` 61) seed .&. 127)) .|. 0xff000000
 

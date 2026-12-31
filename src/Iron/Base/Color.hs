@@ -9,14 +9,14 @@ import Iron.Base.Maths
 type Color = Word32
 
 rgb :: Int -> Int -> Int -> Color
-rgb r g b = (chan r `unsafeShiftL` 16) .|. (chan g `unsafeShiftL` 8) .|. chan b
+rgb r g b = (chan r `shiftL` 16) .|. (chan g `shiftL` 8) .|. chan b
   where
     chan v = fromIntegral (iclamp v 0 255)
 {-# INLINE rgb #-}
 
 cr, cg, cb :: Color -> Int
-cr c = fromIntegral ((c `unsafeShiftR` 16) .&. 255)
-cg c = fromIntegral ((c `unsafeShiftR` 8) .&. 255)
+cr c = fromIntegral ((c `shiftR` 16) .&. 255)
+cg c = fromIntegral ((c `shiftR` 8) .&. 255)
 cb c = fromIntegral (c .&. 255)
 {-# INLINE cr #-}
 {-# INLINE cg #-}
@@ -28,10 +28,10 @@ mix a b t = (rb + rb2) .|. (g + g2)
   where
     !k = fromIntegral (iclamp t 0 256) :: Word32
     !j = 256 - k
-    !rb = (((a .&. 0xff00ff) * j) `unsafeShiftR` 8) .&. 0xff00ff
-    !rb2 = (((b .&. 0xff00ff) * k) `unsafeShiftR` 8) .&. 0xff00ff
-    !g = (((a .&. 0xff00) * j) `unsafeShiftR` 8) .&. 0xff00
-    !g2 = (((b .&. 0xff00) * k) `unsafeShiftR` 8) .&. 0xff00
+    !rb = (((a .&. 0xff00ff) * j) `shiftR` 8) .&. 0xff00ff
+    !rb2 = (((b .&. 0xff00ff) * k) `shiftR` 8) .&. 0xff00ff
+    !g = (((a .&. 0xff00) * j) `shiftR` 8) .&. 0xff00
+    !g2 = (((b .&. 0xff00) * k) `shiftR` 8) .&. 0xff00
 
 -- | Scales brightness by t/256; above 256 brightens.
 shade :: Color -> Int -> Color

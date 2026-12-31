@@ -25,7 +25,7 @@ spriteFrom :: Int -> Int -> (Int -> Int -> Maybe Color) -> Sprite
 spriteFrom w h f = Sprite w h $ runSTUArray $ do
   a <- newArray (0, w * h - 1) 0
   rangeST 0 h $ \y -> rangeST 0 w $ \x ->
-    forM_ (f x y) $ \c -> unsafeWrite a (y * w + x) (c .|. 0xff000000)
+    forM_ (f x y) $ \c -> writeArray a (y * w + x) (c .|. 0xff000000)
   pure a
 
 -- | Paints extra pixels over a sprite, in order; those outside it are dropped.
@@ -36,14 +36,14 @@ paintSprite dots s = s {sprPx = sprPx s // [(y * w + x, c .|. 0xff000000) | (x, 
 
 at :: Sprite -> Int -> Int -> Word32
 at s x y
-  | x >= 0 && y >= 0 && x < sprW s && y < sprH s = unsafeAt (sprPx s) (y * sprW s + x)
+  | x >= 0 && y >= 0 && x < sprW s && y < sprH s = sprPx s ! (y * sprW s + x)
   | otherwise = 0
 {-# INLINE at #-}
 
 -- | Visits the opaque pixels.
 eachPixel :: Sprite -> (Int -> Int -> Color -> Paint ()) -> Paint ()
 eachPixel s f = range 0 (sprH s) $ \j -> range 0 (sprW s) $ \i -> do
-  let !p = unsafeAt (sprPx s) (j * sprW s + i)
+  let !p = sprPx s ! (j * sprW s + i)
   when (p /= 0) (f i j (p .&. 0xffffff))
 {-# INLINE eachPixel #-}
 
@@ -92,8 +92,8 @@ rangeST a b f = go a
 put :: Field s -> Int -> Int -> Float -> Color -> ST s ()
 put f i j z c = do
   let !k = j * fW f * ss + i
-  old <- unsafeRead (fZ f) k
-  when (z > old) $ unsafeWrite (fZ f) k z >> unsafeWrite (fCol f) k c
+  old <- readArray (fZ f) k
+  when (z > old) $ writeArray (fZ f) k z >> writeArray (fCol f) k c
 {-# INLINE put #-}
 
 -- | An ellipsoid centred at (x, y), its middle at depth z0 and bulging r toward the viewer.
@@ -154,8 +154,8 @@ model w h outlined (Shape build) = if outlined then outline s else s
       z <- newArray (0, ww * hh - 1) (-1000)
       col <- newArray (0, ww * hh - 1) 0
       build (Field w h z col)
-      z' <- unsafeFreeze z
-      col' <- unsafeFreeze col
+      z' <- freeze z
+      col' <- freeze col
       pure (z' :: UArray Int Float, col' :: UArray Int Word32)
     pixel x y = go 0 0 (0 :: Int) 0 0 0
       where
@@ -165,19 +165,20 @@ model w h outlined (Shape build) = if outlined then outline s else s
           | z <= -900 = go (si + 1) sj n r g b
           | otherwise =
               let li = lightAt i j z
-                  c = unsafeAt cols (j * ww + i)
+                  c = cols ! (j * ww + i)
                   f ch = trunc (i2f (ch c) * fst li + snd li)
                in go (si + 1) sj (n + 1) (r + f cr) (g + f cg) (b + f cb)
           where
             !i = x * ss + si
             !j = y * ss + sj
-            !z = unsafeAt zs (j * ww + i)
+            -- only looked at once i and j are known to be inside
+            z = zs ! (j * ww + i)
     lightAt i j z = (li, sp)
       where
-        !zl = if i > 0 then unsafeAt zs (j * ww + i - 1) else z
-        !zu = if j > 0 then unsafeAt zs ((j - 1) * ww + i) else z
-        !zr = if i + 1 < ww then unsafeAt zs (j * ww + i + 1) else z
-        !zd = if j + 1 < hh then unsafeAt zs ((j + 1) * ww + i) else z
+        !zl = if i > 0 then zs ! (j * ww + i - 1) else z
+        !zu = if j > 0 then zs ! ((j - 1) * ww + i) else z
+        !zr = if i + 1 < ww then zs ! (j * ww + i + 1) else z
+        !zd = if j + 1 < hh then zs ! ((j + 1) * ww + i) else z
         !dx = min (max ((zr - zl) * 1.5) (-3)) 3
         !dy = min (max ((zd - zu) * 1.5) (-3)) 3
         !len = sqrt (dx * dx + dy * dy + 1)

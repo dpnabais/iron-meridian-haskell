@@ -1,12 +1,11 @@
 -- | A 5x7 bitmap font for ASCII 32..126: five columns per glyph, low bit at the top.
 module Iron.Draw.Font (fontColumn) where
 
-import Data.Array.Base (unsafeAt)
 import Data.Array.Unboxed
 
 -- | The bits of one column of a glyph; @fontColumn ch i@ for column 0..4.
 fontColumn :: Int -> Int -> Int
-fontColumn ch i = unsafeAt font ((ch - 32) * 5 + i)
+fontColumn ch i = font ! ((ch - 32) * 5 + i)
 
 font :: UArray Int Int
 font =

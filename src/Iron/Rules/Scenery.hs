@@ -51,8 +51,8 @@ paintGround kind seed = (ground, clouds)
       | q < sea = if q > sea - 0.008 then 0xa8d0c8 else mix 0x2f7488 0x0e2c44 (trunc ((sea - q) * 900))
       | otherwise = shade base (iclamp li 110 360)
       where
-        q = unsafeAt hs (y * fieldW + x)
-        up = unsafeAt hs (((y + bgH - 2) `rem` bgH) * fieldW + max (x - 2) 0)
+        q = hs ! (y * fieldW + x)
+        up = hs ! (((y + bgH - 2) `rem` bgH) * fieldW + max (x - 2) 0)
         li = 226 + trunc ((q - up) * 3200) + fromIntegral (hash2 x y 4 .&. 23)
         base = if q < sea + 0.02 then 0xc8b47c else mix lo hi (trunc ((q - sea) * 900))
     ground = runSTUArray $ do
@@ -66,7 +66,7 @@ paintGround kind seed = (ground, clouds)
             bh = 10 + h 4 14
             roof = [0x8a4a38, 0x7c7a70, 0x9a8a68] !! h 5 3
             cells = [(i, j) | j <- [0 .. bh - 1], i <- [0 .. bw - 1]]
-        when (unsafeAt hs (by * fieldW + bx) > sea + 0.03) $ do
+        when (hs ! (by * fieldW + bx) > sea + 0.03) $ do
           forM_ cells $ \(i, j) -> do
             let k = ((by + j + 4) `rem` bgH) * fieldW + min (bx + i + 4) (fieldW - 1)
             p <- readArray g k
