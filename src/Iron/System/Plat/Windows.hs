@@ -1,3 +1,5 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 -- | Windows: a Win32 window scaled by GDI, and waveOut sound.
 module Iron.System.Plat.Windows (openWindow) where
 
@@ -11,6 +13,7 @@ import Foreign.C
 import Iron.Draw.Pixels (screenH, screenW)
 import Iron.Rules.Input
 import Iron.System.Audio (sampleRate)
+import Iron.System.Memory
 import Iron.System.Plat
 import System.Directory
 import System.Exit
@@ -108,37 +111,148 @@ foreign import ccall safe "waveOutPrepareHeader" waveOutPrepareHeader :: Handle'
 
 foreign import ccall safe "waveOutWrite" waveOutWrite :: Handle' -> Ptr () -> Word32 -> IO Word32
 
--- | Samples in one sound buffer, how many take turns, and the size of a WAVEHDR.
-bufferLen, bufferCount, headerSize :: Int
+-- Structures and constants from the Windows SDK, for 64-bit programs ---------------
+
+-- | @WAVEFORMATEX@: the shape of the sound.
+data WaveFormat
+
+waveFormat :: Struct WaveFormat
+waveFormat = struct 20
+
+wfTag, wfChannels, wfBlockAlign, wfBits :: Field WaveFormat Word16
+wfTag = field waveFormat 0
+wfChannels = field waveFormat 2
+wfBlockAlign = field waveFormat 12
+wfBits = field waveFormat 14
+
+wfRate, wfBytesPerSecond :: Field WaveFormat Word32
+wfRate = field waveFormat 4
+wfBytesPerSecond = field waveFormat 8
+
+-- | @WAVEHDR@: one buffer of sound on its way to the device.
+data WaveHeader
+
+waveHeader :: Struct WaveHeader
+waveHeader = struct 48
+
+whData :: Field WaveHeader (Ptr Int16)
+whData = field waveHeader 0
+
+whLength, whFlags :: Field WaveHeader Word32
+whLength = field waveHeader 8
+whFlags = field waveHeader 24
+
+-- | @BITMAPINFO@: how the frame is laid out in memory.
+data BitmapInfo
+
+bitmapInfo :: Struct BitmapInfo
+bitmapInfo = struct 44
+
+biSize :: Field BitmapInfo Word32
+biSize = field bitmapInfo 0
+
+biWidth, biHeight :: Field BitmapInfo Int32
+biWidth = field bitmapInfo 4
+biHeight = field bitmapInfo 8
+
+biPlanes, biBitCount :: Field BitmapInfo Word16
+biPlanes = field bitmapInfo 12
+biBitCount = field bitmapInfo 14
+
+-- | @WNDCLASSW@: what kind of window this is.
+data WindowClass
+
+windowClass :: Struct WindowClass
+windowClass = struct 72
+
+wcProc :: Field WindowClass (FunPtr WndProc)
+wcProc = field windowClass 8
+
+wcInstance, wcIcon, wcCursor :: Field WindowClass Handle'
+wcInstance = field windowClass 24
+wcIcon = field windowClass 32
+wcCursor = field windowClass 40
+
+wcName :: Field WindowClass CWString
+wcName = field windowClass 64
+
+-- | @MINMAXINFO@: Windows asks how small the window may get.
+data MinMax
+
+mmMinWidth, mmMinHeight :: Field MinMax Int32
+mmMinWidth = field (struct 40) 24
+mmMinHeight = field (struct 40) 28
+
+-- | @MONITORINFO@: the monitor's edges, in the order left, top, right, bottom.
+data MonitorInfo
+
+monitorInfo :: Struct MonitorInfo
+monitorInfo = struct 40
+
+miSize :: Field MonitorInfo Word32
+miSize = field monitorInfo 0
+
+miEdge :: Int -> Field MonitorInfo Int32
+miEdge n = field monitorInfo (4 + n * 4)
+
+-- | @WINDOWPLACEMENT@: where the window goes back to after full screen.
+data Placement
+
+windowPlacement :: Struct Placement
+windowPlacement = struct 44
+
+wpSize :: Field Placement Word32
+wpSize = field windowPlacement 0
+
+pattern WM_ACTIVATE, WM_PAINT, WM_CLOSE, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP :: Word32
+pattern WM_ACTIVATE = 0x0006
+pattern WM_PAINT = 0x000f
+pattern WM_CLOSE = 0x0010
+pattern WM_ERASEBKGND = 0x0014
+pattern WM_GETMINMAXINFO = 0x0024
+pattern WM_KEYDOWN = 0x0100
+pattern WM_KEYUP = 0x0101
+pattern WM_SYSKEYDOWN = 0x0104
+pattern WM_SYSKEYUP = 0x0105
+
+pattern WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL :: Word32
+pattern WM_LBUTTONDOWN = 0x0201
+pattern WM_LBUTTONUP = 0x0202
+pattern WM_RBUTTONDOWN = 0x0204
+pattern WM_RBUTTONUP = 0x0205
+pattern WM_MOUSEWHEEL = 0x020a
+
+-- Sound -------------------------------------------------------------------------
+
+-- | Samples in one sound buffer, and how many take turns.
+bufferLen, bufferCount :: Int
 bufferLen = 441
 bufferCount = 6
-headerSize = 48
 
 -- | Opens the sound device, or gives a silent one.
 openAudio :: IO (IO Int, Ptr Int16 -> Int -> IO ())
 openAudio = do
-  out <- allocaBytes 20 $ \f -> alloca $ \p -> do
-    fillBytes f 0 20
-    pokeByteOff f 0 (1 :: Word16) -- PCM
-    pokeByteOff f 2 (1 :: Word16)
-    pokeByteOff f 4 (fromIntegral sampleRate :: Word32)
-    pokeByteOff f 8 (fromIntegral (sampleRate * 2) :: Word32)
-    pokeByteOff f 12 (2 :: Word16)
-    pokeByteOff f 14 (16 :: Word16)
-    r <- waveOutOpen p maxBound f 0 0 0
+  out <- with0 waveFormat $ \f -> alloca $ \p -> do
+    set f wfTag 1 -- PCM
+    set f wfChannels 1
+    set f wfRate (fromIntegral sampleRate)
+    set f wfBytesPerSecond (fromIntegral (sampleRate * 2))
+    set f wfBlockAlign 2
+    set f wfBits 16
+    r <- waveOutOpen p maxBound (castPtr f) 0 0 0
     if r == 0 then peek p else pure nullPtr
-  headers <- mallocBytes (headerSize * bufferCount) :: IO (Ptr ())
-  fillBytes headers 0 (headerSize * bufferCount)
-  let header k = headers `plusPtr` (k * headerSize) :: Ptr ()
-      flags k = peekByteOff (header k) 24 :: IO Word32
-      setFlags k = pokeByteOff (header k) 24 :: Word32 -> IO ()
+  headers <- replicateM bufferCount (new0 waveHeader)
+  let header k = headers !! k
+      flags k = get (header k) whFlags
+      setFlags k = set (header k) whFlags
+      -- bit 0 is set by Windows when a buffer has been played
       finished k = (`testBit` 0) <$> flags k
-      size = fromIntegral headerSize
+      size = structSize waveHeader
   when (out /= nullPtr) $ forM_ [0 .. bufferCount - 1] $ \k -> do
-    pcm <- mallocBytes (bufferLen * 2) :: IO (Ptr Int16)
-    pokeByteOff (header k) 0 pcm
-    pokeByteOff (header k) 8 (fromIntegral (bufferLen * 2) :: Word32)
-    _ <- waveOutPrepareHeader out (header k) size
+    pcm <- mallocBytes (bufferLen * 2)
+    set (header k) whData pcm
+    set (header k) whLength (fromIntegral (bufferLen * 2))
+    _ <- waveOutPrepareHeader out (castPtr (header k)) size
     flags k >>= setFlags k . (.|. 1)
   turn <- newIORef 0
   let need
@@ -149,10 +263,10 @@ openAudio = do
             pure (if next && busy < bufferCount - 1 then bufferLen else 0)
       push p n = do
         k <- readIORef turn
-        to <- peekByteOff (header k) 0
-        copyBytes (to :: Ptr Int16) p (min n bufferLen)
+        to <- get (header k) whData
+        copyArray to p (min n bufferLen)
         flags k >>= setFlags k . (`clearBit` 0)
-        r <- waveOutWrite out (header k) size
+        r <- waveOutWrite out (castPtr (header k)) size
         when (r /= 0) $ flags k >>= setFlags k . (.|. 1)
         writeIORef turn ((k + 1) `rem` bufferCount)
   pure (need, push)
@@ -168,13 +282,12 @@ openWindow = do
   active <- newIORef True
   shown <- mallocBytes (screenW * screenH * 4) :: IO (Ptr Word32)
   fillBytes shown 0 (screenW * screenH * 4)
-  info <- mallocBytes 44 :: IO (Ptr ())
-  fillBytes info 0 44
-  pokeByteOff info 0 (40 :: Word32)
-  pokeByteOff info 4 (fromIntegral screenW :: Int32)
-  pokeByteOff info 8 (negate (fromIntegral screenH) :: Int32) -- top row first
-  pokeByteOff info 12 (1 :: Word16)
-  pokeByteOff info 14 (32 :: Word16)
+  info <- new0 bitmapInfo
+  set info biSize 40
+  set info biWidth (fromIntegral screenW)
+  set info biHeight (negate (fromIntegral screenH)) -- top row first
+  set info biPlanes 1
+  set info biBitCount 32
   black <- getStockObject 4
   let client wnd = allocaArray 4 $ \r -> do
         _ <- getClientRect wnd r
@@ -186,32 +299,32 @@ openWindow = do
         forM_ [(0, 0, cw, y), (0, y + h, cw, ch), (0, y, x, y + h), (x + w, y, cw, y + h)] $ \(a, b, d, e) ->
           when (d > a && e > b) $ withArray (map fromIntegral [a, b, d, e]) $ \r -> void (fillRect dc r black)
         _ <- setStretchBltMode dc 3
-        void $ stretchDIBits dc (c x) (c y) (c w) (c h) 0 0 (c screenW) (c screenH) shown info 0 0x00cc0020
+        void $ stretchDIBits dc (c x) (c y) (c w) (c h) 0 0 (c screenW) (c screenH) shown (castPtr info) 0 0x00cc0020
       key code = keyEvent keys (keyCode (fromIntegral code))
       proc wnd m w l = case m of
-        0x0010 -> 0 <$ writeIORef quit True -- close
-        0x0100 -> 0 <$ unless (testBit l 30) (key w True)
-        0x0101 -> 0 <$ key w False
-        0x0104 | w /= 0x73 -> 0 <$ unless (testBit l 30) (key w True) -- system keys, but not Alt+F4
-        0x0105 -> 0 <$ key w False
-        0x0201 -> setCapture wnd >> 0 <$ keyEvent keys (Just kMouse) True
-        0x0202 -> releaseCapture >> 0 <$ keyEvent keys (Just kMouse) False
-        0x0204 -> 0 <$ keyEvent keys (Just kMouseRight) True
-        0x0205 -> 0 <$ keyEvent keys (Just kMouseRight) False
-        0x020a -> 0 <$ setWheel keys (if (fromIntegral (w `shiftR` 16) :: Int16) > 0 then 1 else -1)
-        0x0006 -> do
+        WM_CLOSE -> 0 <$ writeIORef quit True
+        WM_KEYDOWN -> 0 <$ unless (testBit l 30) (key w True)
+        WM_KEYUP -> 0 <$ key w False
+        WM_SYSKEYDOWN | w /= 0x73 -> 0 <$ unless (testBit l 30) (key w True) -- system keys, but not Alt+F4
+        WM_SYSKEYUP -> 0 <$ key w False
+        WM_LBUTTONDOWN -> setCapture wnd >> 0 <$ keyEvent keys (Just kMouse) True
+        WM_LBUTTONUP -> releaseCapture >> 0 <$ keyEvent keys (Just kMouse) False
+        WM_RBUTTONDOWN -> 0 <$ keyEvent keys (Just kMouseRight) True
+        WM_RBUTTONUP -> 0 <$ keyEvent keys (Just kMouseRight) False
+        WM_MOUSEWHEEL -> 0 <$ setWheel keys (if (fromIntegral (w `shiftR` 16) :: Int16) > 0 then 1 else -1)
+        WM_ACTIVATE -> do
           let on = w .&. 0xffff /= 0
           writeIORef active on
           0 <$ unless on (releaseAll keys)
-        0x0014 -> pure 1 -- nothing to erase
-        0x000f -> allocaBytes 72 $ \ps -> do
+        WM_ERASEBKGND -> pure 1 -- nothing to erase
+        WM_PAINT -> allocaBytes 72 $ \ps -> do
           dc <- beginPaint wnd ps
           paint wnd dc
           0 <$ endPaint wnd ps
-        0x0024 -> do
+        WM_GETMINMAXINFO -> do
           let p = intPtrToPtr l
-          pokeByteOff p 24 (660 :: Int32)
-          0 <$ pokeByteOff p 28 (400 :: Int32)
+          set p mmMinWidth 660
+          0 <$ set p mmMinHeight 400
         _ -> defWindowProc wnd m w l
   callback <- onMessage proc
   inst <- getModuleHandle nullPtr
@@ -219,14 +332,13 @@ openWindow = do
   title <- newCWString "Iron Meridian"
   cursor <- loadCursor nullPtr (nullPtr `plusPtr` 32512)
   icon <- loadIcon inst (nullPtr `plusPtr` 1)
-  registered <- allocaBytes 72 $ \c -> do
-    fillBytes c 0 72
-    pokeByteOff c 8 callback
-    pokeByteOff c 24 inst
-    pokeByteOff c 32 icon
-    pokeByteOff c 40 cursor
-    pokeByteOff c 64 className
-    registerClass c
+  registered <- with0 windowClass $ \c -> do
+    set c wcProc callback
+    set c wcInstance inst
+    set c wcIcon icon
+    set c wcCursor cursor
+    set c wcName className
+    registerClass (castPtr c)
   when (registered == 0) exitFailure
   -- the largest whole multiple that fits the desktop
   area <- withArray [0, 0, 1280, 720] $ \r -> systemParametersInfo 0x30 0 r 0 >> peekArray 4 r
@@ -249,9 +361,8 @@ openWindow = do
   pace <- newPacer (\us -> sleepMs (fromIntegral (us `quot` 1000)))
   over <- frameLimit
   message <- mallocBytes 48
-  placement <- mallocBytes 44 :: IO (Ptr ())
-  fillBytes placement 0 44
-  pokeByteOff placement 0 (44 :: Word32)
+  placement <- new0 windowPlacement
+  set placement wpSize (structSize windowPlacement)
   folder <- getXdgDirectory XdgData "IronMeridianHaskell"
   bot <- envInt "IRON_BOT" 0
   let messages = do
@@ -282,17 +393,20 @@ openWindow = do
       toggle = do
         style <- getWindowLong wnd (-16)
         if style .&. fromIntegral overlapped /= 0
-          then allocaBytes 40 $ \mi -> do
-            pokeByteOff mi 0 (40 :: Word32)
-            kept <- getWindowPlacement wnd placement
-            found <- monitorFromWindow wnd 1 >>= (`getMonitorInfo` mi)
+          then with0 monitorInfo $ \mi -> do
+            set mi miSize (structSize monitorInfo)
+            kept <- getWindowPlacement wnd (castPtr placement)
+            found <- monitorFromWindow wnd 1 >>= (`getMonitorInfo` castPtr mi)
             when (kept /= 0 && found /= 0) $ do
-              [a, b, c, d] <- forM [4, 8, 12, 16] (\k -> peekByteOff mi k) :: IO [Int32]
+              a <- get mi (miEdge 0)
+              b <- get mi (miEdge 1)
+              c <- get mi (miEdge 2)
+              d <- get mi (miEdge 3)
               _ <- setWindowLong wnd (-16) (style .&. complement (fromIntegral overlapped))
               void $ setWindowPos wnd nullPtr (fromIntegral a) (fromIntegral b) (fromIntegral (c - a)) (fromIntegral (d - b)) 0x0220
           else do
             _ <- setWindowLong wnd (-16) (style .|. fromIntegral overlapped)
-            _ <- setWindowPlacement wnd placement
+            _ <- setWindowPlacement wnd (castPtr placement)
             void $ setWindowPos wnd nullPtr 0 0 0 0 0x0227
   pure
     Plat
