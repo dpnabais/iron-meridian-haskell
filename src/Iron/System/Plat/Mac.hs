@@ -4,7 +4,7 @@
 --
 -- There is no Objective-C here. Methods are called through the runtime's @objc_msgSend@, and the
 -- delegate and view classes are created at start-up with Haskell functions as their methods.
-module Iron.Plat.Mac (openWindow) where
+module Iron.System.Plat.Mac (openWindow) where
 
 import Control.Monad
 import Data.Bits
@@ -13,9 +13,11 @@ import Data.Int
 import Data.Word
 import Foreign hiding (void)
 import Foreign.C
-import Iron.Audio (sampleRate)
-import Iron.Canvas hiding (frame)
-import Iron.Plat
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
+import Iron.System.Audio (sampleRate)
+import Iron.System.Memory
+import Iron.System.Plat
 import System.Directory
 import System.FilePath
 
@@ -200,6 +202,41 @@ foreign import ccall safe "AudioQueueEnqueueBuffer" aqEnqueue :: Obj -> Ptr () -
 
 foreign import ccall safe "AudioQueueStart" aqStart :: Obj -> Ptr () -> IO Int32
 
+-- | From CoreAudioTypes.h, @AudioStreamBasicDescription@: the shape of the sound.
+--
+-- > Float64 mSampleRate; UInt32 mFormatID, mFormatFlags, mBytesPerPacket, mFramesPerPacket,
+-- >   mBytesPerFrame, mChannelsPerFrame, mBitsPerChannel, mReserved;
+data SoundFormat
+
+soundFormat :: Struct SoundFormat
+soundFormat = struct 40
+
+sfRate :: Field SoundFormat Double
+sfRate = field soundFormat 0
+
+sfFormat, sfFlags, sfPacketBytes, sfPacketFrames, sfFrameBytes, sfChannels, sfBits :: Field SoundFormat Word32
+sfFormat = field soundFormat 8
+sfFlags = field soundFormat 12
+sfPacketBytes = field soundFormat 16
+sfPacketFrames = field soundFormat 20
+sfFrameBytes = field soundFormat 24
+sfChannels = field soundFormat 28
+sfBits = field soundFormat 32
+
+-- | From AudioQueue.h, the start of @AudioQueueBuffer@:
+--
+-- > const UInt32 mAudioDataBytesCapacity; void *const mAudioData; UInt32 mAudioDataByteSize; ...
+data SoundBuffer
+
+soundBuffer :: Struct SoundBuffer
+soundBuffer = struct 56
+
+sbData :: Field SoundBuffer (Ptr Int16)
+sbData = field soundBuffer 8
+
+sbBytes :: Field SoundBuffer Word32
+sbBytes = field soundBuffer 16
+
 -- | Samples in one sound buffer, and how many buffers take turns.
 bufferLen, bufferCount :: Int
 bufferLen = 441
@@ -213,11 +250,16 @@ openAudio = do
   done <- onQueue $ \_ _ b -> modifyIORef' spare (++ [b])
   loop <- cfRunLoop
   modes <- peek commonModes
-  queue <- allocaBytes 40 $ \f -> alloca $ \q -> do
-    pokeByteOff f 0 (fromIntegral sampleRate :: Double)
-    -- linear PCM; signed and packed; 16-bit mono
-    zipWithM_ (\k v -> pokeByteOff f k (v :: Word32)) [8, 12 ..] [0x6c70636d, 12, 2, 1, 2, 1, 16, 0]
-    r <- aqNewOutput f done nullPtr loop modes 0 q
+  queue <- with0 soundFormat $ \f -> alloca $ \q -> do
+    set f sfRate (fromIntegral sampleRate)
+    set f sfFormat 0x6c70636d -- 'lpcm', plain samples
+    set f sfFlags 12 -- signed integers, packed
+    set f sfPacketBytes 2
+    set f sfPacketFrames 1
+    set f sfFrameBytes 2
+    set f sfChannels 1
+    set f sfBits 16
+    r <- aqNewOutput (castPtr f) done nullPtr loop modes 0 q
     if r == 0 then peek q else pure nullPtr
   when (queue /= nullPtr) $ do
     replicateM_ bufferCount $ alloca $ \b -> do
@@ -228,9 +270,10 @@ openAudio = do
       push p n = readIORef spare >>= \case
         b : rest -> do
           writeIORef spare rest
-          to <- peekByteOff b 8
-          copyBytes to p n
-          pokeByteOff b 16 (fromIntegral (n * 2) :: Word32)
+          to <- get (castPtr b) sbData
+          let fits = min n bufferLen
+          copyArray to p fits
+          set (castPtr b) sbBytes (fromIntegral (fits * 2))
           void $ aqEnqueue queue b 0 nullPtr
         [] -> pure ()
   pure (need, push)
@@ -310,10 +353,10 @@ openWindow = pooled $ do
           events
       -- handles one event and says whether Cocoa should see it as well
       event e kind inView = case kind of
-        1 -> True <$ when inView (keyEvent keys (Just 56) True)
-        2 -> True <$ keyEvent keys (Just 56) False
-        3 -> True <$ when inView (keyEvent keys (Just 57) True)
-        4 -> True <$ keyEvent keys (Just 57) False
+        1 -> True <$ when inView (keyEvent keys (Just kMouse) True)
+        2 -> True <$ keyEvent keys (Just kMouse) False
+        3 -> True <$ when inView (keyEvent keys (Just kMouseRight) True)
+        4 -> True <$ keyEvent keys (Just kMouseRight) False
         10 -> key e True
         11 -> key e False
         12 -> do
@@ -426,10 +469,10 @@ addMenu app = do
   void $ msg1 app "setMainMenu:" bar'
 
 -- | The game's key for a Mac virtual key code.
-keyCode :: Word16 -> Maybe Int
+keyCode :: Word16 -> Maybe Key
 keyCode code = lookup code table'
   where
     table' =
       [(126, kUp), (125, kDown), (123, kLeft), (124, kRight), (49, kSpace), (36, kEnter), (76, kEnter), (53, kEsc), (48, kTab), (103, kF11)]
-        ++ zip [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6] [letter 'A' ..]
-        ++ zip [29, 18, 19, 20, 21, 23, 22, 26, 28, 25] [k0 ..]
+        ++ zip [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6] (map letter ['A' ..])
+        ++ zip [29, 18, 19, 20, 21, 23, 22, 26, 28, 25] (map digit [0 ..])

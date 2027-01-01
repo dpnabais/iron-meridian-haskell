@@ -1,5 +1,5 @@
 -- | What the game asks of an operating system, and the parts every system shares.
-module Iron.Plat
+module Iron.System.Plat
   ( Plat (..)
   , Keys, newKeys, keyEvent, releaseAll, setMouse, mouseOut, setWheel, snapshot
   , fit, newPacer, frameLimit, fileSave, fileLoad, envInt, noteTo
@@ -9,17 +9,18 @@ import Control.Exception
 import Control.Monad
 import Data.Array.IO
 import Data.Array.Unboxed
+import Data.Bits
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
-import Data.Bits
 import Data.IORef
 import Data.Int
 import Data.Maybe
 import Data.Word
 import Foreign.Ptr
 import GHC.Clock (getMonotonicTimeNSec)
-import Iron.Canvas (screenH, screenW)
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
 import System.Directory
 import System.Environment
 import System.FilePath
@@ -28,7 +29,7 @@ import Text.Read (readMaybe)
 
 -- | One window, one input snapshot, one stream of sound and one save file.
 data Plat = Plat
-  { platPoll :: IO (Maybe (UArray Int Int)) -- ^ waits for the next 60 Hz frame; Nothing means quit
+  { platPoll :: IO (Maybe Input) -- ^ waits for the next 60 Hz frame; Nothing means quit
   , platPresent :: Ptr Word32 -> IO ()
   , platAudioNeed :: IO Int -- ^ how many mono 22050 Hz samples are wanted now
   , platAudioPush :: Ptr Int16 -> Int -> IO ()
@@ -36,20 +37,21 @@ data Plat = Plat
   , platToggleFull :: IO ()
   , platSave :: [Int] -> IO Bool
   , platLoad :: IO [Int]
-  , platBot :: IO Int -- ^ non-zero when an automated playtest should drive the game
+  , platBot :: IO Int -- ^ 1 to 3 when an automatic player should drive the game; 10 more skips drawing battles
   , platNote :: Int -> Int -> Int -> IO ()
   }
 
 -- Input -----------------------------------------------------------------------
 
--- | Slots 0..59 hold key bits (0 held, 1 just pressed); 60..62 are the pointer and the wheel.
+-- | What the window layers write to between frames: a slot for each key with bit 0 while it is down and bit 1
+-- if it went down since the last frame, then the pointer in slots 60 and 61 and the wheel in 62.
 newtype Keys = Keys (IOUArray Int Int)
 
 newKeys :: IO Keys
 newKeys = Keys <$> newArray (0, 63) 0
 
-keyEvent :: Keys -> Maybe Int -> Bool -> IO ()
-keyEvent (Keys a) code isDown = forM_ code $ \k -> do
+keyEvent :: Keys -> Maybe Key -> Bool -> IO ()
+keyEvent (Keys a) code isDown = forM_ (keyIndex <$> code) $ \k -> do
   v <- readArray a k
   writeArray a k $ if not isDown then v .&. 2 else if testBit v 0 then v else 3
 
@@ -60,12 +62,12 @@ setWheel :: Keys -> Int -> IO ()
 setWheel (Keys a) = writeArray a 62
 
 -- | The state for this frame; presses and the wheel are then forgotten.
-snapshot :: Keys -> IO (UArray Int Int)
+snapshot :: Keys -> IO Input
 snapshot (Keys a) = do
-  s <- freeze a
-  forM_ [0 .. 59] $ \k -> writeArray a k ((s :: UArray Int Int) ! k .&. 1)
+  s <- freeze a :: IO (UArray Int Int)
+  forM_ [0 .. 59] $ \k -> writeArray a k (s ! k .&. 1)
   writeArray a 62 0
-  pure s
+  pure $! inputFrom (\k -> toEnum (s ! keyIndex k .&. 3)) (s ! 60, s ! 61) (s ! 62)
 
 -- | Where the 640x360 frame sits inside a window: x, y, width, height.
 fit :: Int -> Int -> (Int, Int, Int, Int)

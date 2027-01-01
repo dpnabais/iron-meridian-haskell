@@ -1,6 +1,14 @@
+{-# LANGUAGE PatternSynonyms #-}
+
 -- | Linux: an X11 window (also under XWayland) and ALSA sound, both opened at run time so that the
 -- program starts without either library being linked in.
-module Iron.Plat.Linux (openWindow) where
+--
+-- Sound goes to the ALSA device called "default". On a desktop running PipeWire or PulseAudio that
+-- name leads to their mixer, so this is an ordinary client of the system's sound, like any other.
+--
+-- Both libraries are asked for by the version number that marks a stable interface (@.so.6@ and
+-- @.so.2@), which distributions keep across upgrades.
+module Iron.System.Plat.Linux (openWindow) where
 
 import Control.Exception
 import Control.Monad
@@ -10,9 +18,12 @@ import Data.Int
 import Data.Word
 import Foreign hiding (void)
 import Foreign.C
-import Iron.Audio (sampleRate)
-import Iron.Canvas
-import Iron.Plat
+import Iron.Base.Maths
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
+import Iron.System.Audio (sampleRate)
+import Iron.System.Memory
+import Iron.System.Plat
 import System.Directory
 import System.Exit
 import System.FilePath
@@ -91,11 +102,104 @@ foreign import ccall unsafe "usleep" usleep :: CUInt -> IO CInt
 
 foreign import ccall unsafe "getpid" getpid :: IO CInt
 
+-- The parts of Xlib we use ------------------------------------------------------
+
+-- | From Xutil.h, the start of @XSizeHints@:
+--
+-- > long flags; int x, y; int width, height; int min_width, min_height; ...
+data SizeHints
+
+sizeHints :: Struct SizeHints
+sizeHints = struct 80
+
+hintFlags :: Field SizeHints CLong
+hintFlags = field sizeHints 0
+
+hintMinWidth, hintMinHeight :: Field SizeHints CInt
+hintMinWidth = field sizeHints 24
+hintMinHeight = field sizeHints 28
+
+-- | @PMinSize@: the minimum size has been filled in.
+pMinSize :: CLong
+pMinSize = bit 4
+
+-- | From Xlib.h, the @XEvent@ union. Its kind comes first and decides which of the rest are there.
+data Event
+
+anEvent :: Struct Event
+anEvent = struct 192
+
+eventKind :: Field Event CInt
+eventKind = field anEvent 0
+
+-- | In an @XButtonEvent@.
+buttonNumber :: Field Event CUInt
+buttonNumber = field anEvent 84
+
+-- | In an @XConfigureEvent@.
+newWidth, newHeight :: Field Event CInt
+newWidth = field anEvent 56
+newHeight = field anEvent 60
+
+-- | @XClientMessageEvent@, the letters programs and the window manager send each other:
+--
+-- > int type; unsigned long serial; Bool send_event; Display *display; Window window;
+-- > Atom message_type; int format; union { char b[20]; short s[10]; long l[5]; } data;
+letterWindow, letterAbout :: Field Event XID
+letterWindow = field anEvent 32
+letterAbout = field anEvent 40
+
+letterFormat :: Field Event CInt
+letterFormat = field anEvent 48
+
+-- | One of the five numbers in the letter.
+letterData :: Int -> Field Event CULong
+letterData n = field anEvent (56 + n * 8)
+
+pattern KeyPress, KeyRelease, ButtonPress, ButtonRelease, FocusIn, FocusOut, ConfigureNotify, ClientMessage :: CInt
+pattern KeyPress = 2
+pattern KeyRelease = 3
+pattern ButtonPress = 4
+pattern ButtonRelease = 5
+pattern FocusIn = 9
+pattern FocusOut = 10
+pattern ConfigureNotify = 22
+pattern ClientMessage = 33
+
+-- | Which events a window wants to hear about, from X.h.
+keyPressMask, keyReleaseMask, buttonPressMask, buttonReleaseMask, exposureMask, structureNotifyMask, focusChangeMask :: CLong
+keyPressMask = bit 0
+keyReleaseMask = bit 1
+buttonPressMask = bit 2
+buttonReleaseMask = bit 3
+exposureMask = bit 15
+structureNotifyMask = bit 17
+focusChangeMask = bit 21
+
+-- | Who hears an event sent to the root window: the window manager.
+substructureNotifyMask, substructureRedirectMask :: CLong
+substructureNotifyMask = bit 19
+substructureRedirectMask = bit 20
+
+-- | From Xlib.h, @XImage@: how many bits each pixel takes.
+data Image
+
+imageBits :: Field Image CInt
+imageBits = field (struct 136) 48
+
+-- Opening things ----------------------------------------------------------------
+
 die' :: String -> IO a
 die' m = hPutStrLn stderr ("Iron Meridian: " ++ m) >> exitFailure
 
 attempt :: IO a -> IO (Maybe a)
 attempt = fmap (either (\e -> const Nothing (e :: IOException)) Just) . try
+
+-- | Opens a library the game cannot do without, or passes on the loader's own explanation.
+require :: String -> String -> IO DL
+require name package = try (dlopen name [RTLD_NOW, RTLD_GLOBAL]) >>= either explain pure
+  where
+    explain e = die' ("cannot load " ++ name ++ ": " ++ show (e :: IOException) ++ "\nIf it is not installed, the package is usually called " ++ package ++ ".")
 
 -- | Opens the sound device, or gives a silent one. The result is the same pair as on other systems.
 openAudio :: IO (IO Int, Ptr Int16 -> Int -> IO ())
@@ -132,9 +236,7 @@ data Surface = Surface {sfW, sfH :: !Int, sfPx :: !(Ptr Word32), sfImage :: !(Pt
 
 openWindow :: IO Plat
 openWindow = do
-  lib <-
-    attempt (dlopen "libX11.so.6" [RTLD_NOW, RTLD_GLOBAL])
-      >>= maybe (die' "libX11.so.6 is missing; install your distribution's libx11 package") pure
+  lib <- require "libX11.so.6" "libx11-6 or libX11"
   let x :: (FunPtr a -> b) -> String -> IO b
       x how name = attempt (dlsym lib name) >>= maybe (die' ("libX11 lacks " ++ name)) (pure . how)
   dpy <- x fOpen "XOpenDisplay" >>= ($ nullPtr)
@@ -153,15 +255,15 @@ openWindow = do
   name <- x fName "XStoreName"
   _ <- withCString "Iron Meridian" (name dpy win)
   hints <- x fHints "XSetWMNormalHints"
-  allocaBytes 80 $ \p -> do
-    fillBytes p 0 80
-    pokeByteOff p 0 (16 :: CLong) -- a minimum size follows
-    pokeByteOff p 24 (fromIntegral screenW :: CInt)
-    pokeByteOff p 28 (fromIntegral screenH :: CInt)
-    hints dpy win p
+  with0 sizeHints $ \p -> do
+    set p hintFlags pMinSize
+    set p hintMinWidth (fromIntegral screenW)
+    set p hintMinHeight (fromIntegral screenH)
+    hints dpy win (castPtr p)
   select <- x fSelect "XSelectInput"
-  -- keys, buttons, exposure, size changes and focus
-  _ <- select dpy win (0xf .|. bit 15 .|. bit 17 .|. bit 21)
+  _ <-
+    select dpy win $
+      foldl' (.|.) 0 [keyPressMask, keyReleaseMask, buttonPressMask, buttonReleaseMask, exposureMask, structureNotifyMask, focusChangeMask]
   atom <- (\f s -> withCString s (\c -> f dpy c 0)) <$> x fAtom "XInternAtom"
   closing <- atom "WM_DELETE_WINDOW"
   protocols <- x fProtocols "XSetWMProtocols"
@@ -183,7 +285,7 @@ openWindow = do
   quit <- newIORef False
   focused <- newIORef True
   surface <- newIORef (Surface 0 0 nullPtr nullPtr)
-  event <- mallocBytes 192
+  event <- new0 anEvent
   (need, push) <- openAudio
   pace <- newPacer (void . usleep . fromIntegral)
   over <- frameLimit
@@ -196,39 +298,38 @@ openWindow = do
           free (sfPx old)
           px <- callocBytes (w * h * 4)
           image <- makeImage dpy visual (fromIntegral depth) 2 0 px (fromIntegral w) (fromIntegral h) 32 (fromIntegral (w * 4))
-          bits <- if image == nullPtr then pure 0 else peekByteOff image 48 :: IO CInt
+          bits <- if image == nullPtr then pure 0 else get (castPtr image) imageBits
           when (bits /= 32) $ die' "this display is not 24/32-bit colour"
           writeIORef surface (Surface w h px image)
-      int off = fromIntegral <$> (peekByteOff event off :: IO CInt) :: IO Int
       pressed isDown = do
-        code <- keysym event 0
+        code <- keysym (castPtr event) 0
         keyEvent keys (keyCode (fromIntegral code)) isDown
       events = do
         n <- pending dpy
         when (n > 0) $ do
-          _ <- nextEvent dpy event
-          kind <- int 0
+          _ <- nextEvent dpy (castPtr event)
+          kind <- get event eventKind
           case kind of
-            2 -> pressed True
-            3 -> pressed False
-            4 -> int 84 >>= \case
-              1 -> keyEvent keys (Just 56) True
-              3 -> keyEvent keys (Just 57) True
+            KeyPress -> pressed True
+            KeyRelease -> pressed False
+            ButtonPress -> get event buttonNumber >>= \case
+              1 -> keyEvent keys (Just kMouse) True
+              3 -> keyEvent keys (Just kMouseRight) True
               4 -> setWheel keys 1
               5 -> setWheel keys (-1)
               _ -> pure ()
-            5 -> int 84 >>= \case
-              1 -> keyEvent keys (Just 56) False
-              3 -> keyEvent keys (Just 57) False
+            ButtonRelease -> get event buttonNumber >>= \case
+              1 -> keyEvent keys (Just kMouse) False
+              3 -> keyEvent keys (Just kMouseRight) False
               _ -> pure ()
-            9 -> writeIORef focused True
-            10 -> writeIORef focused False >> releaseAll keys
-            22 -> do
-              w <- int 56
-              h <- int 60
+            FocusIn -> writeIORef focused True
+            FocusOut -> writeIORef focused False >> releaseAll keys
+            ConfigureNotify -> do
+              w <- fromIntegral <$> get event newWidth
+              h <- fromIntegral <$> get event newHeight
               when (w > 0 && h > 0) $ resize w h
-            33 -> do
-              what <- peekByteOff event 56
+            ClientMessage -> do
+              what <- get event (letterData 0)
               when (what == closing) $ writeIORef quit True
             _ -> pure ()
           events
@@ -253,20 +354,19 @@ openWindow = do
         stretch from s
         _ <- putImage dpy win gc (sfImage s) 0 0 0 0 (fromIntegral (sfW s)) (fromIntegral (sfH s))
         void (flush dpy)
-      -- asks the window manager to toggle its full-screen state
+      -- Asks the window manager to toggle its full-screen state, as the "Extended Window Manager Hints"
+      -- standard says: a letter about _NET_WM_STATE to the root window, holding the action (2 is
+      -- toggle), the state, no second state, and 1 for "from an ordinary program".
       toggle = do
         state <- atom "_NET_WM_STATE"
         full <- atom "_NET_WM_STATE_FULLSCREEN"
-        allocaBytes 192 $ \e -> do
-          fillBytes e 0 192
-          pokeByteOff e 0 (33 :: CInt)
-          pokeByteOff e 32 win
-          pokeByteOff e 40 state
-          pokeByteOff e 48 (32 :: CInt)
-          pokeByteOff e 56 (2 :: CLong)
-          pokeByteOff e 64 full
-          pokeByteOff e 80 (1 :: CLong)
-          void $ sendEvent dpy root 0 (bit 19 .|. bit 20) e
+        with0 anEvent $ \e -> do
+          set e eventKind ClientMessage
+          set e letterWindow win
+          set e letterAbout state
+          set e letterFormat 32
+          zipWithM_ (set e . letterData) [0 ..] [2, full, 0, 1]
+          void $ sendEvent dpy root 0 (substructureNotifyMask .|. substructureRedirectMask) (castPtr e)
   resize w0 h0
   pure
     Plat
@@ -307,10 +407,10 @@ stretch from s = range 0 h $ \j -> do
     !step = (screenW `shiftL` 16) `quot` w
 
 -- | The game's key for an X key symbol.
-keyCode :: Int -> Maybe Int
+keyCode :: Int -> Maybe Key
 keyCode s
-  | s >= 0x30 && s <= 0x39 = Just (k0 + s - 0x30)
-  | s >= 0x61 && s <= 0x7a = Just (letter 'A' + s - 0x61)
+  | s >= 0x30 && s <= 0x39 = Just (digit (s - 0x30))
+  | s >= 0x61 && s <= 0x7a = Just (letter (toEnum (s - 0x61 + fromEnum 'A')))
   | otherwise =
       lookup s $
         [(0xff52, kUp), (0xff54, kDown), (0xff51, kLeft), (0xff53, kRight), (0x20, kSpace), (0xff0d, kEnter), (0xff8d, kEnter)]

@@ -1,24 +1,27 @@
 -- | The main loop: input, one frame of the game, sound, picture.
-module Iron.Run (run) where
+module Iron.System.Run (run) where
 
 import Control.Monad
 import Control.Monad.State.Strict
+import Data.Array.Storable
 import Data.Foldable
 import Data.IORef
 import Data.Maybe
 import qualified Data.Sequence as Seq
-import Foreign.Marshal.Alloc
-import Iron.Air
-import Iron.Art
-import Iron.Audio
-import Iron.Bot
-import Iron.Canvas
-import Iron.Game
-import Iron.Plat
-import Iron.Save
-import Iron.Screens
-import Iron.Tac
-import Iron.Types
+import Iron.Draw.Art
+import Iron.Draw.Canvas (bigC)
+import Iron.Draw.Pixels (newCanvas, pixels, runPaint)
+import Iron.Draw.Screen
+import Iron.Draw.Screens
+import Iron.Rules.Air
+import Iron.Rules.Bot
+import Iron.Rules.Game
+import Iron.Rules.Input
+import Iron.Rules.Save
+import Iron.Rules.Tac
+import Iron.Rules.Types
+import Iron.System.Audio
+import Iron.System.Plat
 
 -- | The most samples ever rendered at once.
 soundBuffer :: Int
@@ -28,32 +31,32 @@ run :: Plat -> IO ()
 run plat = do
   c <- newCanvas
   -- show something while the art is being modelled
-  bigC c 320 160 "IRON MERIDIAN" 4 0xffe0a0 0xa04010
-  platPresent plat (cPx c)
+  runPaint $ bigC c 320 160 "IRON MERIDIAN" 4 0xffe0a0 0xa04010
+  platPresent plat (pixels c)
   let !art = newArt
   synth <- newSynth
-  pcm <- mallocBytes (soundBuffer * 2)
+  pcm <- newArray (0, soundBuffer - 1) 0
   seed <- platSeed plat
   bot <- platBot plat
   saved <- platLoad plat
-  let !g0 = (newGame seed) {gBot = bot `rem` 10, gBlind = bot >= 10}
+  let !g0 = (newGame seed) {gBot = lookup (bot `rem` 10) (zip [1 ..] every), gBlind = bot >= 10}
   shown <- newIORef Nothing
   let loop !g = do
         polled <- platPoll plat
         case polled of
-          Just keys | not (gQuit g) -> frame' g (inputFromKeys keys) >>= loop
+          Just input | not (gQuit g) -> frame' g input >>= loop
           _ -> pure ()
       frame' g i0 = do
-        let (i, g1) = if gBot g > 0 then runState (botStep i0) g else (i0, g)
+        let (i, g1) = if isJust (gBot g) then runState (botStep i0) g else (i0, g)
         when (hit i kF11) $ platToggleFull plat
         when (hit i (letter 'M')) $ toggleMusic synth
-        g2 <- runScreen (drawScreen (View art c i)) g1 {gT = gT g1 + 1} >>= load >>= store
+        g2 <- runPaint (runScreen (drawScreen (View art c i)) g1 {gT = gT g1 + 1}) >>= load >>= store
         changed g2
         let sounds = toList (gSnd g2) ++ toList (tSnd (gTac g2))
         forM_ sounds (play synth)
         n <- if gBlind g2 then pure 0 else min soundBuffer <$> platAudioNeed plat
-        when (n > 0) $ render synth pcm n >> platAudioPush plat pcm n
-        platPresent plat (cPx c)
+        when (n > 0) $ render synth pcm n >> withStorableArray pcm (\p -> platAudioPush plat p n)
+        platPresent plat (pixels c)
         pure $! if null sounds then g2 else g2 {gSnd = Seq.empty, gTac = (gTac g2) {tSnd = Seq.empty}}
       load g
         | gWantLoad g = do
@@ -81,9 +84,9 @@ run plat = do
           when (mode == MReport) $
             note (100 + fromEnum (oKind o) * 10 + fromEnum (tDone t)) (mercsLeft t * 100 + foesLeft t) (gCash g)
           setSong synth $ case mode of
-            MAir -> 1
-            MGround -> 2
-            MTitle -> 0
-            MWon -> 0
-            _ -> 3
+            MAir -> FlightTheme
+            MGround -> BattleTheme
+            MTitle -> TitleTheme
+            MWon -> TitleTheme
+            _ -> CampaignTheme
   loop g0 {gHasSave = isJust (unpack saved g0)}

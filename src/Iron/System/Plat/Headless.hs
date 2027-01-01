@@ -4,20 +4,22 @@
 -- the run, IRON_SHOTS="12,300" dumps those frames, IRON_SHOT_EVERY=N dumps regularly, IRON_OUT is the
 -- folder, IRON_PCM records the sound, IRON_SAVE names a save file, and IRON_SCRIPT is a text file of
 -- "frame op args" lines: m x y moves the pointer, c and r click there, k presses a key code.
-module Iron.Plat.Headless (openHeadless) where
+module Iron.System.Plat.Headless (openHeadless) where
 
 import Control.Monad
+import Data.Bits
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Internal as BI
-import Data.Bits
 import Data.IORef
 import Data.Maybe
 import Data.Word
 import Foreign.Ptr
 import Foreign.Storable
-import Iron.Canvas (range, screenH, screenW)
-import Iron.Plat
+import Iron.Base.Maths
+import Iron.Draw.Pixels (screenH, screenW)
+import Iron.Rules.Input
+import Iron.System.Plat
 import System.Environment
 import System.FilePath
 import System.IO
@@ -52,9 +54,9 @@ openHeadless = do
           else pure (Just s)
       event op args = case (op, args) of
         ("m", [x, y]) -> point x y
-        ("c", [x, y]) -> point x y >> keyEvent keys (Just 56) True
-        ("r", [x, y]) -> point x y >> keyEvent keys (Just 57) True
-        ("k", [k]) -> keyEvent keys (Just k) True
+        ("c", [x, y]) -> point x y >> keyEvent keys (Just kMouse) True
+        ("r", [x, y]) -> point x y >> keyEvent keys (Just kMouseRight) True
+        ("k", [k]) -> keyEvent keys (keyFromCode k) True
         _ -> pure ()
       point x y = setMouse keys x y screenW screenH
       present p = do

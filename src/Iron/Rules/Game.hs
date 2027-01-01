@@ -1,10 +1,10 @@
 -- | The campaign: money, sectors, the clock, the regime's moves, and how battles start and end.
-module Iron.Game
+module Iron.Rules.Game
   ( Game (..), Mode (..), Campaign
-  , newGame, startCampaign, newMerc, distHome, home, capital, say, sfx, day, isNight, neighbours
+  , newGame, startCampaign, newMerc, distHome, say, sfx, day, isNight
   , squad, merc, sector, onMerc, onSector, onShip, onTac, teamSize, payroll, income, held, samCover, threat
-  , pass, march, canLift, airlift, militiaCost, canTrain, train, hire, dismiss, buy, upCost, armorCost, equip
-  , startAir, finishAir, raidDamage, startGround, finishGround, afterReport, abandon, retreat, setMode
+  , pass, march, canLift, airlift, militiaCost, canTrain, train, hire, dismiss, buy, spare, stock, upgradeCost, armorCost, equip
+  , startAir, finishAir, raidDamage, startGround, terrainSeed, finishGround, afterReport, abandon, retreat, setMode
   ) where
 
 import Control.Monad
@@ -13,11 +13,12 @@ import Data.Foldable
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import Data.Word
-import Iron.Air
-import Iron.Data
-import Iron.Rng
-import Iron.Tac
-import Iron.Types
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Rules.Air
+import Iron.Rules.Data
+import Iron.Rules.Tac
+import Iron.Rules.Types
 
 data Mode = MTitle | MMap | MHangar | MArmory | MHire | MBrief | MAir | MGround | MReport | MLost | MWon | MHelp
   deriving (Eq, Enum, Show)
@@ -29,13 +30,15 @@ data Game = Game
   , gT :: Int
   , gCash :: Int
   , gHour :: Int -- ^ hours since landing
-  , gLevel :: Int
+  , gLevel :: Difficulty
   , gMercs :: Seq Merc
   , gSect :: Seq Sector
   , gShip :: Ship
-  , gGuns :: Seq Int -- ^ spare weapons by type
+  , gGuns :: Seq Int -- ^ how many of each weapon are spare, in the order of 'Weapon'
   , gOp :: Op
-  , gSel, gPick :: Int
+  , gSel :: SectorId -- ^ the sector the player has selected
+  , gPick :: Maybe SectorId -- ^ where the selected squad might go next
+  , gFile :: MercId -- ^ whose file is open in the hiring office or the armory
   , gLog, gReport :: Seq String
   , gTitle :: String
   , gAir :: Air
@@ -43,17 +46,14 @@ data Game = Game
   , gSnd :: Seq Sfx
   , gKills, gBattles :: Int
   , gHasSave, gWantSave, gWantLoad, gQuit :: Bool
-  , gBot, gBotWait :: Int
+  , gBot :: Maybe Difficulty -- ^ set when an automatic player runs the campaign
+  , gBotWait :: Int
   , gBlind :: Bool -- ^ skips drawing battles during fast playtests
   }
 
 type Campaign = State Game
 
-home, capital :: Int
-home = 16
-capital = 31
-
-newMerc :: Int -> Merc
+newMerc :: MercId -> Merc
 newMerc i =
   Merc
     { mState = ForHire, mSec = home, mHp = dHp d, mMaxHp = dHp d, mAgi = dAgi d, mMrk = dMrk d, mMed = dMed d, mLvl = dLvl d, mXp = 0
@@ -62,16 +62,20 @@ newMerc i =
   where
     d = mercDef i
 
-distHome :: Int -> Int
-distHome s = abs (s `rem` 8 - home `rem` 8) + abs (s `quot` 8 - home `quot` 8)
+-- | How many steps a sector is from the beachhead.
+distHome :: SectorId -> Int
+distHome s = abs (x - hx) + abs (y - hy)
+  where
+    (x, y) = sectorXY s
+    (hx, hy) = sectorXY home
 
 newGame :: Word32 -> Game
 newGame seed =
   Game
-    { gMode = MTitle, gBack = MMap, gRng = newRng seed, gT = 0, gCash = 0, gHour = 0, gLevel = 1, gMercs = Seq.empty, gSect = Seq.empty
-    , gShip = newShip, gGuns = Seq.replicate 8 0, gOp = Op 0 0 Assault 0 False, gSel = home, gPick = -1, gLog = Seq.empty
+    { gMode = MTitle, gBack = MMap, gRng = newRng seed, gT = 0, gCash = 0, gHour = 0, gLevel = Normal, gMercs = Seq.empty, gSect = Seq.empty
+    , gShip = newShip, gGuns = noSpares, gOp = Op home home Assault 0 False, gSel = home, gPick = Nothing, gFile = MercId 0, gLog = Seq.empty
     , gReport = Seq.empty, gTitle = "", gAir = newAir, gTac = newTac, gSnd = Seq.empty, gKills = 0, gBattles = 0, gHasSave = False
-    , gWantSave = False, gWantLoad = False, gQuit = False, gBot = 0, gBotWait = 0, gBlind = False
+    , gWantSave = False, gWantLoad = False, gQuit = False, gBot = Nothing, gBotWait = 0, gBlind = False
     }
 
 -- Helpers ---------------------------------------------------------------------
@@ -85,17 +89,17 @@ chance' = draw' . chanceR
 pick' :: Seq a -> Campaign a
 pick' v = Seq.index v <$> draw' (belowR (Seq.length v))
 
-merc :: Game -> Int -> Merc
-merc g = Seq.index (gMercs g)
+merc :: Game -> MercId -> Merc
+merc g (MercId i) = Seq.index (gMercs g) i
 
-sector :: Game -> Int -> Sector
-sector g = Seq.index (gSect g)
+sector :: Game -> SectorId -> Sector
+sector g (SectorId s) = Seq.index (gSect g) s
 
-onMerc :: MonadState Game m => Int -> (Merc -> Merc) -> m ()
-onMerc i f = modify' $ \g -> g {gMercs = adjustS f i (gMercs g)}
+onMerc :: MonadState Game m => MercId -> (Merc -> Merc) -> m ()
+onMerc (MercId i) f = modify' $ \g -> g {gMercs = adjustS f i (gMercs g)}
 
-onSector :: Int -> (Sector -> Sector) -> Campaign ()
-onSector s f = modify' $ \g -> g {gSect = adjustS f s (gSect g)}
+onSector :: SectorId -> (Sector -> Sector) -> Campaign ()
+onSector (SectorId s) f = modify' $ \g -> g {gSect = adjustS f s (gSect g)}
 
 onShip :: MonadState Game m => (Ship -> Ship) -> m ()
 onShip f = modify' $ \g -> g {gShip = f (gShip g)}
@@ -117,7 +121,7 @@ sfx :: MonadState Game m => Sfx -> m ()
 sfx k = modify' $ \g -> if Seq.length (gSnd g) < 8 then g {gSnd = gSnd g |> k} else g
 
 -- | Puts a group of mercs in a sector.
-moveTo :: Int -> [Int] -> Campaign ()
+moveTo :: SectorId -> [MercId] -> Campaign ()
 moveTo s = mapM_ (`onMerc` (\m -> m {mSec = s}))
 
 day :: Int -> Int
@@ -126,40 +130,42 @@ day h = h `quot` 24 + 1
 isNight :: Int -> Bool
 isNight h = h `rem` 24 < 6 || h `rem` 24 >= 20
 
--- | The land sectors beside one.
-neighbours :: Int -> [Int]
-neighbours s = filter ((/= '~') . sectorKind) ([s - 1 | x > 0] ++ [s + 1 | x < 7] ++ [s - 8 | y > 0] ++ [s + 8 | y < 5])
-  where
-    (y, x) = s `quotRem` 8
-
 -- | Living hired mercs in a sector.
-squad :: Game -> Int -> [Int]
-squad g s = [i | (i, m) <- zip [0 ..] (toList (gMercs g)), mState m == Hired, mSec m == s]
+squad :: Game -> SectorId -> [MercId]
+squad g s = [i | (i, m) <- hired g, mSec m == s]
 
-hired :: Game -> [(Int, Merc)]
-hired g = [(i, m) | (i, m) <- zip [0 ..] (toList (gMercs g)), mState m == Hired]
+hired :: Game -> [(MercId, Merc)]
+hired g = [(i, m) | (i, m) <- zip mercIds (toList (gMercs g)), mState m == Hired]
 
 teamSize, payroll, income, held :: Game -> Int
 teamSize = length . hired
 payroll g = sum [pay i | (i, _) <- hired g]
-income g = sum [sectorIncome s | (s, q) <- zip [0 ..] (toList (gSect g)), sOurs q]
+income g = sum [sectorIncome s | (s, q) <- zip sectors (toList (gSect g)), sOurs q]
 held = length . filter sOurs . toList . gSect
 
 -- | Enemy missile sites in a sector or beside it.
-samCover :: Game -> Int -> Int
-samCover g s =
-  length [k | k <- sectors, sectorKind k == 's', not (sOurs (sector g k)), abs (k `rem` 8 - s `rem` 8) <= 1, abs (k `quot` 8 - s `quot` 8) <= 1]
+samCover :: Game -> SectorId -> Int
+samCover g s = length [k | k <- sectors, sectorKind k == MissileSite, not (sOurs (sector g k)), near (sectorXY k)]
+  where
+    (x, y) = sectorXY s
+    near (i, j) = abs (i - x) <= 1 && abs (j - y) <= 1
 
-threat :: Game -> Int -> Int
-threat g s = iclamp (distHome s `quot` 2 + gLevel g * 3 `quot` 2 + samCover g s * 2 + day (gHour g) `quot` 10) 0 14
+-- | The difficulty as a number: 0, 1 or 2.
+hardness :: Game -> Int
+hardness = fromEnum . gLevel
+
+-- | How dangerous a sector is to fly over, from 0 to 14.
+threat :: Game -> SectorId -> Int
+threat g s = iclamp (distHome s `quot` 2 + hardness g * 3 `quot` 2 + samCover g s * 2 + day (gHour g) `quot` 10) 0 14
 
 -- The campaign ----------------------------------------------------------------
 
--- | A fresh campaign; level 0 easy, 1 normal, 2 hard.
-startCampaign :: MonadState Game m => Int -> m ()
+-- | A fresh campaign.
+startCampaign :: MonadState Game m => Difficulty -> m ()
 startCampaign level = do
   state $ \g -> ((), execState begin g)
   where
+    hard = fromEnum level
     begin = do
       sect <- forM sectors $ \s -> do
         extra <- draw' (belowR 2)
@@ -167,18 +173,18 @@ startCampaign level = do
             d = distHome s
             base
               | d <= 1 = 3
-              | k == 'C' = 10 + level * 3
-              | otherwise = 3 + d `quot` 2 + level + (if k == 's' || k == 'a' then 2 else 0) + (if k == 't' || k == 'm' then 1 else 0)
-        pure Sector {sOurs = k == 'H', sFoes = if k == '~' || k == 'H' then 0 else base + extra, sMilitia = if k == 'H' then 4 else 0, sSeen = d <= 1}
+              | k == Capital = 10 + hard * 3
+              | otherwise = 3 + d `quot` 2 + hard + (if k == MissileSite || k == Airfield then 2 else 0) + (if k == Town || k == Mine then 1 else 0)
+        pure Sector {sOurs = k == Beachhead, sFoes = if k == Sea || k == Beachhead then 0 else base + extra, sMilitia = if k == Beachhead then 4 else 0, sSeen = d <= 1}
       modify' $ \g ->
         g
-          { gLevel = level, gCash = 7000 - level * 1500, gHour = 8, gMercs = Seq.fromList (map newMerc mercIds), gSect = Seq.fromList sect
-          , gShip = newShip, gGuns = Seq.replicate 8 0, gSel = home, gPick = -1, gKills = 0, gBattles = 0, gLog = Seq.empty, gMode = MMap
+          { gLevel = level, gCash = 7000 - hard * 1500, gHour = 8, gMercs = Seq.fromList (map newMerc mercIds), gSect = Seq.fromList sect
+          , gShip = newShip, gGuns = noSpares, gSel = home, gPick = Nothing, gKills = 0, gBattles = 0, gLog = Seq.empty, gMode = MMap
           }
       say "The gunship is on the beach. Hire a team and take the island back."
 
 -- | Shares xp and raises levels.
-giveXp :: Int -> Int -> Campaign ()
+giveXp :: MercId -> Int -> Campaign ()
 giveXp i n = onMerc i (\m -> m {mXp = mXp m + n}) >> levels
   where
     levels = do
@@ -237,10 +243,10 @@ daily = do
   grows <- chance' 40
   when grows $ forM_ sectors $ \s -> do
     q <- gets (`sector` s)
-    when (not (sOurs q) && sectorKind s /= '~' && sFoes q < 9) $ do
+    when (not (sOurs q) && sectorKind s /= Sea && sFoes q < 9) $ do
       more <- chance' 18
       when more $ onSector s $ \r -> r {sFoes = sFoes r + 1}
-  onSector capital $ \q -> if sOurs q then q else q {sFoes = max (sFoes q) (min (sFoes q + 3) (10 + gLevel g * 3))}
+  onSector capital $ \q -> if sOurs q then q else q {sFoes = max (sFoes q) (min (sFoes q + 3) (10 + hardness g * 3))}
   checkLost
 
 checkLost :: Campaign ()
@@ -258,17 +264,17 @@ enemyTurn :: Campaign ()
 enemyTurn = do
   g <- get
   let today = day (gHour g)
-      odds = 8 + held g * 2 + gLevel g * 7 + min (today `quot` 2) 8
+      odds = 8 + held g * 2 + hardness g * 7 + min (today `quot` 2) 8
       prizes = Seq.fromList [s | s <- sectors, sOurs (sector g s), sectorIncome s >= 700]
       fronts = Seq.fromList [(s, n) | s <- sectors, sOurs (sector g s), s /= home, n <- neighbours s, not (sOurs (sector g n)), sFoes (sector g n) > 3]
-  moves <- if today < 4 - gLevel g then pure False else chance' odds
+  moves <- if today < 4 - hardness g then pure False else chance' odds
   when moves $ do
     raids <- chance' 30
     if raids && not (Seq.null prizes)
       then pick' prizes >>= \s -> brief (Op s s AirRaid 0 True)
       else unless (Seq.null fronts) $ do
         (s, n) <- pick' fronts
-        let force = min (sFoes (sector g n) - 1) (3 + gLevel g + today `quot` 5)
+        let force = min (sFoes (sector g n) - 1) (3 + hardness g + today `quot` 5)
             militia = sMilitia (sector g s)
         -- the Citadel sends conscripts and keeps its own guard
         when (n /= capital) $ onSector n $ \q -> q {sFoes = sFoes q - force}
@@ -285,7 +291,7 @@ enemyTurn = do
                 sfx SfxAlarm
 
 -- | Marches a squad to an adjacent sector. Enemy ground opens the briefing instead.
-march :: Int -> Int -> Campaign ()
+march :: SectorId -> SectorId -> Campaign ()
 march from to = do
   g <- get
   if sOurs (sector g to)
@@ -296,17 +302,17 @@ march from to = do
     else put g {gOp = Op to from Assault (sFoes (sector g to)) False, gMode = MBrief}
 
 -- | Whether an airlift runs between two sectors: friendly airfields and the beachhead.
-canLift :: Game -> Int -> Int -> Bool
-canLift g a b = a /= b && all (\s -> sOurs (sector g s) && sectorKind s `elem` "aH") [a, b]
+canLift :: Game -> SectorId -> SectorId -> Bool
+canLift g a b = a /= b && all (\s -> sOurs (sector g s) && sectorKind s `elem` [Airfield, Beachhead]) [a, b]
 
-airlift :: Int -> Int -> Campaign ()
+airlift :: SectorId -> SectorId -> Campaign ()
 airlift from to = do
   g <- get
-  put g {gCash = gCash g - 300, gSel = to, gPick = -1}
+  put g {gCash = gCash g - 300, gSel = to, gPick = Nothing}
   moveTo to (squad g from)
   pass 1
 
-capture :: Int -> Campaign ()
+capture :: SectorId -> Campaign ()
 capture s = do
   onSector s $ \q -> q {sOurs = True, sFoes = 0, sMilitia = 0}
   forM_ (s : neighbours s) $ \n -> onSector n $ \q -> q {sSeen = True}
@@ -314,12 +320,12 @@ capture s = do
 militiaCost :: Int
 militiaCost = 400
 
-canTrain :: Game -> Int -> Bool
+canTrain :: Game -> SectorId -> Bool
 canTrain g s = sOurs q && sMilitia q < 8 && not (null (squad g s)) && gCash g >= militiaCost
   where
     q = sector g s
 
-train :: Int -> Campaign ()
+train :: SectorId -> Campaign ()
 train s = do
   g <- get
   when (canTrain g s) $ do
@@ -329,7 +335,7 @@ train s = do
     pass 6
 
 -- | Hiring takes three days' pay up front.
-hire :: MonadState Game m => Int -> m Bool
+hire :: MonadState Game m => MercId -> m Bool
 hire i = do
   g <- get
   let fee = pay i * 3
@@ -342,20 +348,20 @@ hire i = do
       say (nick i ++ " has landed at the beachhead.")
       pure True
 
-dismiss :: MonadState Game m => Int -> m ()
+dismiss :: MonadState Game m => MercId -> m ()
 dismiss i = do
   onMerc i $ \m -> m {mState = ForHire, mSec = home}
   say (nick i ++ " has left the team.")
 
 -- Shop ------------------------------------------------------------------------
 
--- | The next level of a gunship system: 0 gun, 1 shield, 2 generator, 3 armor.
-upCost :: Int -> Int -> Int
-upCost kind lv = lv * case kind of
-  0 -> 900
-  1 -> 1000
-  2 -> 1100
-  _ -> 1200
+-- | The price of raising part of the gunship from a level to the next one.
+upgradeCost :: System -> Int -> Int
+upgradeCost k lv = lv * case k of
+  GunPower -> 900
+  Shielding -> 1000
+  Generator -> 1100
+  Plating -> 1200
 
 armorCost :: Int -> Int
 armorCost a = 700 + a * 900
@@ -369,12 +375,25 @@ buy price deliver = do
     sfx SfxCash
     deliver
 
+-- | An empty stockpile.
+noSpares :: Seq Int
+noSpares = Seq.fromList [0 | _ <- every :: [Weapon]]
+
+-- | How many of a weapon are in the stockpile.
+spare :: Game -> Weapon -> Int
+spare g w = Seq.index (gGuns g) (fromEnum w)
+
+-- | Adds to the stockpile, or takes away.
+stock :: MonadState Game m => Int -> Weapon -> m ()
+stock n w = modify' $ \g -> g {gGuns = adjustS (+ n) (fromEnum w) (gGuns g)}
+
 -- | Swaps a merc's weapon with one from the stockpile.
-equip :: MonadState Game m => Int -> Int -> m ()
+equip :: MonadState Game m => MercId -> Weapon -> m ()
 equip m w = do
   g <- get
-  when (Seq.index (gGuns g) w > 0) $ do
-    put g {gGuns = adjustS (+ 1) (mWpn (merc g m)) (adjustS (subtract 1) w (gGuns g))}
+  when (spare g w > 0) $ do
+    stock (-1) w
+    stock 1 (mWpn (merc g m))
     onMerc m $ \q -> q {mWpn = w}
     sfx SfxReload
 
@@ -437,11 +456,13 @@ startGround = do
       f = oFrom o
       def = oKind o == Defence
       team = [enlist i (merc g i) | i <- squad g (if def then s else f)]
-      side
-        | f `rem` 8 < s `rem` 8 = 0
-        | f `rem` 8 > s `rem` 8 = 1
-        | f < s = 2
-        | otherwise = 3
+      edge
+        | fx < sx = FromWest
+        | fx > sx = FromEast
+        | fy < sy = FromNorth
+        | otherwise = FromSouth
+      (fx, fy) = sectorXY f
+      (sx, sy) = sectorXY s
   if null team
     then setMode MMap
     else do
@@ -449,12 +470,25 @@ startGround = do
       modify' $ \h -> h {gTac = newTac, gBattles = gBattles h + 1, gMode = MGround}
       onTac $ do
         -- the same sector always has the same terrain
-        buildTac (sectorKind s) (fromIntegral (s * 7919 + 13))
+        buildTac (sectorKind s) (terrainSeed s)
         modify' $ \t -> t {tRng = newRng seed}
-        deploy team (oFoes o) (if def then sMilitia (sector g s) else 0) (threat g s `quot` 2 + distHome s `quot` 2) side def (isNight (gHour g))
+        deploy
+          Deployment
+            { dSquad = team
+            , dFoes = oFoes o
+            , dMilitia = if def then sMilitia (sector g s) else 0
+            , dHard = threat g s `quot` 2 + distHome s `quot` 2
+            , dEdge = edge
+            , dDefend = def
+            , dNight = isNight (gHour g)
+            }
+
+-- | Decides what the battlefield of a sector looks like.
+terrainSeed :: SectorId -> Word32
+terrainSeed (SectorId s) = fromIntegral (s * 7919 + 13)
 
 -- | Where a beaten squad goes.
-fallback :: Int -> Campaign Int
+fallback :: SectorId -> Campaign SectorId
 fallback s = gets $ \g -> case filter (sOurs . sector g) (neighbours s) of
   n : _ -> n
   [] -> home
@@ -476,9 +510,8 @@ finishGround = do
       found = if def then 0 else 500 + distHome s * 90
       loot = toList (tLoot t)
   put g {gReport = Seq.empty}
-  forM_ (filter ((== Mercs) . uTeam) units) $ \u -> do
-    let i = uMerc u
-        name = nick i
+  forM_ [(i, u) | u <- units, uTeam u == Mercs, Just i <- [uMerc u]] $ \(i, u) -> do
+    let name = nick i
         saved = kept u && not (uAlive u)
     onMerc i $ \m ->
       let hp = if saved then 6 else max (uHp u) 0
@@ -502,12 +535,12 @@ finishGround = do
       when (found > 0) $ do
         modify' $ \h -> h {gCash = gCash h + found}
         report ("Seized funds: $" ++ show found)
-      forM_ loot $ \w -> modify' $ \h -> h {gGuns = adjustS (+ 1) w (gGuns h)}
+      mapM_ (stock 1) loot
       unless (null loot) $ report ("Weapons recovered: " ++ show (length loot))
       unless def $ do
         gets (`squad` oFrom o) >>= moveTo s
         capture s
-        modify' $ \h -> h {gSel = s, gPick = -1}
+        modify' $ \h -> h {gSel = s, gPick = Nothing}
         say (sectorName s ++ " is ours.")
     else
       if def
@@ -547,14 +580,14 @@ abandon = do
     else do
       onSector s $ \q -> q {sOurs = False, sFoes = max (oFoes o) 2}
       say (sectorName s ++ " was abandoned to the regime.")
-  modify' $ \h -> h {gSel = to, gPick = -1, gMode = MMap}
+  modify' $ \h -> h {gSel = to, gPick = Nothing, gMode = MMap}
 
 -- | Breaks off a battle; soldiers under fire take parting shots.
 retreat :: Campaign ()
 retreat = do
   g <- get
   let t = gTac g
-  when (tDone t == Fighting && tMover t < 0 && tWait t <= 0) $ do
+  when (tDone t == Fighting && tMover t == Nothing && tWait t <= 0) $ do
     let foes = [e | e <- unitList t, uAlive e, uTeam e == Regime]
         hot u = any (\e -> dist (uX e) (uY e) (uX u) (uY u) < 9 && sees t e u) foes
     units <- forM (tUnits t) $ \u ->

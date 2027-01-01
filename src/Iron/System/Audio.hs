@@ -1,19 +1,16 @@
 -- | The built-in synthesiser: twenty voices, an echo, sound effects and four songs.
-module Iron.Audio (Synth, newSynth, play, setSong, toggleMusic, render, sampleRate) where
+module Iron.System.Audio (Synth, Song (..), newSynth, play, setSong, toggleMusic, render, sampleRate) where
 
 import Control.Monad
-import Data.Array.Base (unsafeAt)
+import Data.Array.IO
+import Data.Array.Storable
 import Data.Array.Unboxed
 import Data.Bits
 import Data.IORef
 import Data.Int
 import Data.Word
-import Foreign.Marshal.Alloc
-import Foreign.Marshal.Utils (fillBytes)
-import Foreign.Ptr
-import Foreign.Storable
-import Iron.Data
-import Iron.Rng
+import Iron.Base.Maths
+import Iron.Rules.Types
 
 sampleRate :: Int
 sampleRate = 22050
@@ -23,33 +20,40 @@ rate = i2f sampleRate
 
 data Wave = Square | Saw | Triangle | Noise deriving (Eq, Enum)
 
-voices, voiceFields, echoLen :: Int
+voices, echoLen :: Int
 voices = 20
-voiceFields = 8
 echoLen = 6600
 
--- | Voice slots live in a flat buffer so that rendering allocates nothing:
--- phase, step, slide, level, decay, filter, filter state, and the noise register's bits.
+-- | What changes about a voice from one sample to the next.
+data Part = Phase | Step | Slide | Level | Decay | Filter | Filtered deriving (Enum)
+
+-- | Every voice lives in flat arrays, so that rendering a sample allocates nothing. They are ordinary
+-- bounds-checked arrays; no raw memory is involved.
 data Synth = Synth
-  { sV :: !(Ptr Float)
-  , sWave :: !(Ptr Word32)
-  , sEcho :: !(Ptr Float)
+  { sVoice :: !(IOUArray Int Float) -- ^ the 'Part's of each voice, side by side
+  , sWave :: !(IOUArray Int Int) -- ^ the 'Wave' of each voice
+  , sNoise :: !(IOUArray Int Word32) -- ^ the random bits behind 'Noise'
+  , sEcho :: !(IOUArray Int Float)
   , sSeq :: !(IORef Seqr)
   }
 
-data Seqr = Seqr {qNext, qSong, qPos, qLeft, qEcho :: !Int, qMusic :: !Bool}
+-- | Where a part of a voice is kept.
+slotOf :: Int -> Part -> Int
+slotOf v k = v * 8 + fromEnum k
+{-# INLINE slotOf #-}
+
+data Song = TitleTheme | FlightTheme | BattleTheme | CampaignTheme deriving (Eq, Enum, Bounded, Show)
+
+data Seqr = Seqr {qSong :: !(Maybe Song), qNext, qPos, qLeft, qEcho :: !Int, qMusic :: !Bool}
 
 newSynth :: IO Synth
-newSynth = do
-  v <- zeroed (voices * voiceFields)
-  w <- zeroed (voices * 2)
-  e <- zeroed echoLen
-  Synth v (castPtr w) e <$> newIORef (Seqr 0 (-1) 0 0 0 True)
-  where
-    zeroed n = do
-      p <- mallocBytes (n * 4)
-      fillBytes p 0 (n * 4)
-      pure (p :: Ptr Float)
+newSynth =
+  Synth
+    <$> newArray (0, voices * 8 - 1) 0
+    <*> newArray (0, voices - 1) 0
+    <*> newArray (0, voices - 1) 0
+    <*> newArray (0, echoLen - 1) 0
+    <*> newIORef (Seqr Nothing 0 0 0 0 True)
 
 -- | What a voice should play. The decay is the seconds taken to fall to about a third, and the
 -- slide is the pitch factor per second.
@@ -57,16 +61,16 @@ data Tone = Tone !Wave !Float !Float !Float !Float !Float
 
 start :: Synth -> Int -> Tone -> IO ()
 start s slot (Tone w freq amp dec slide lp) = do
-  let v k x = pokeElemOff (sV s) (slot * voiceFields + k) x
-  v 0 0
-  v 1 (freq / rate)
-  v 2 (powf slide (1 / rate))
-  v 3 amp
-  v 4 (expf ((-1) / (dec * rate)))
-  v 5 lp
-  v 6 0
-  pokeElemOff (sWave s) (slot * 2) (fromIntegral (fromEnum w))
-  pokeElemOff (sWave s) (slot * 2 + 1) 0x1234567
+  let part k = writeArray (sVoice s) (slotOf slot k)
+  part Phase 0
+  part Step (freq / rate)
+  part Slide (powf slide (1 / rate))
+  part Level amp
+  part Decay (expf ((-1) / (dec * rate)))
+  part Filter lp
+  part Filtered 0
+  writeArray (sWave s) slot (fromEnum w)
+  writeArray (sNoise s) slot 0x1234567
 
 -- | Plays an effect on the voices the music does not use.
 play :: Synth -> Sfx -> IO ()
@@ -95,29 +99,33 @@ tones k = case k of
 -- Songs: chord roots per bar, whether the chord is minor, drum and bass rhythms, a lead line in
 -- scale steps (99 rests), and the samples per sixteenth.
 
+-- | A constant table, indexed from zero.
+table :: [Int] -> UArray Int Int
+table xs = listArray (0, length xs - 1) xs
+
 roots, minor, lead, speed :: UArray Int Int
 roots =
-  utable
+  table
     [ 45, 45, 41, 43, 45, 45, 48, 43
     , 50, 50, 46, 48, 50, 53, 48, 45
     , 40, 40, 43, 38, 40, 40, 36, 38
     , 38, 38, 41, 36, 38, 45, 34, 36
     ]
 minor =
-  utable
+  table
     [ 1, 1, 0, 0, 1, 1, 0, 0
     , 1, 1, 0, 0, 1, 0, 0, 1
     , 1, 1, 0, 0, 1, 1, 0, 0
     , 1, 1, 0, 0, 1, 1, 0, 0
     ]
 lead =
-  utable
+  table
     [ 12, 99, 99, 15, 99, 14, 99, 12, 99, 99, 7, 99, 10, 99, 99, 99
     , 12, 15, 19, 99, 17, 99, 15, 14, 12, 99, 19, 99, 22, 19, 17, 15
     , 0, 99, 99, 99, 99, 99, 3, 99, 99, 99, 99, 99, 7, 99, 6, 99
     , 12, 99, 12, 99, 10, 99, 12, 99, 15, 99, 14, 99, 10, 99, 7, 99
     ]
-speed = utable [2900, 2250, 3900, 2500]
+speed = table [2900, 2250, 3900, 2500]
 
 beats :: String -> UArray Int Bool
 beats xs = listArray (0, 63) (map (== 'x') xs)
@@ -132,17 +140,18 @@ hz :: Int -> Float
 hz note = 440 * exp2f (i2f (note - 69) / 12)
 
 -- | Starts whatever the song plays on this sixteenth.
-row :: Synth -> Int -> Int -> IO ()
-row s k pos = do
+row :: Synth -> Song -> Int -> IO ()
+row s song pos = do
   when (bass ! p) $ start s 0 (Tone Saw (hz (r - 12 + if step `rem` 8 == 6 then 12 else 0)) 0.17 0.16 1 0.13)
-  when (k /= 2 || step `rem` 4 == 0) $ start s 1 (Tone Square (hz (r + 12 + arp)) (if k == 1 then 0.045 else 0.035) 0.09 1 0.35)
-  when (l < 99 && (phrase /= 0 || k == 0) && (even barNo || phrase > 1)) $ do
+  when (song /= BattleTheme || step `rem` 4 == 0) $ start s 1 (Tone Square (hz (r + 12 + arp)) (if song == FlightTheme then 0.045 else 0.035) 0.09 1 0.35)
+  when (l < 99 && (phrase /= 0 || song == TitleTheme) && (even barNo || phrase > 1)) $ do
     let n = r + l + if phrase == 3 then 12 else 0
-    start s 2 $ if k == 2 then Tone Triangle (hz n) 0.12 0.7 1 0.4 else Tone Square (hz n) 0.06 0.22 1 0.4
+    start s 2 $ if song == BattleTheme then Tone Triangle (hz n) 0.12 0.7 1 0.4 else Tone Square (hz n) 0.06 0.22 1 0.4
   when (kick ! p) $ start s 3 (Tone Triangle 150 0.36 0.07 0.002 1)
   when (snare ! p) $ start s 4 (Tone Noise 7000 0.13 0.06 0.5 0.45)
   when (hats ! p) $ start s 5 (Tone Noise 11025 0.03 (if step `rem` 4 == 2 then 0.05 else 0.015) 1 0.95)
   where
+    k = fromEnum song
     step = pos `rem` 16
     barNo = pos `quot` 16 `rem` 8
     phrase = pos `quot` 128 `rem` 4
@@ -152,25 +161,24 @@ row s k pos = do
     arp = [0, third, 7, 12] !! (step `rem` 4)
     l = lead ! p
 
-setSong :: Synth -> Int -> IO ()
-setSong s k = modifyIORef' (sSeq s) $ \q -> if qSong q == k then q else q {qSong = k, qPos = 0, qLeft = 0}
+setSong :: Synth -> Song -> IO ()
+setSong s k = modifyIORef' (sSeq s) $ \q -> if qSong q == Just k then q else q {qSong = Just k, qPos = 0, qLeft = 0}
 
 toggleMusic :: Synth -> IO ()
 toggleMusic s = modifyIORef' (sSeq s) $ \q -> q {qMusic = not (qMusic q)}
 
--- | Renders n mono samples into the buffer.
-render :: Synth -> Ptr Int16 -> Int -> IO ()
+-- | Renders n mono samples into the start of the buffer.
+render :: Synth -> StorableArray Int Int16 -> Int -> IO ()
 render s out n = forM_ [0 .. n - 1] $ \i -> do
   q0 <- readIORef (sSeq s)
-  q <-
-    if not (qMusic q0) || qSong q0 < 0
-      then pure q0
-      else
-        if qLeft q0 <= 0
-          then do
-            row s (qSong q0) (qPos q0)
-            pure q0 {qPos = qPos q0 + 1, qLeft = unsafeAt speed (qSong q0) - 1}
-          else pure q0 {qLeft = qLeft q0 - 1}
+  q <- case qSong q0 of
+    Just song | qMusic q0 ->
+      if qLeft q0 <= 0
+        then do
+          row s song (qPos q0)
+          pure q0 {qPos = qPos q0 + 1, qLeft = speed ! fromEnum song - 1}
+        else pure q0 {qLeft = qLeft q0 - 1}
+    _ -> pure q0
   let voicesFrom !v !dry !wet
         | v == voices = pure (dry, wet)
         | otherwise = do
@@ -178,41 +186,41 @@ render s out n = forM_ [0 .. n - 1] $ \i -> do
             voicesFrom (v + 1) (dry + y) (if v == 1 || v == 2 then wet + y else wet)
   (dry, wet) <- voicesFrom 0 0 0
   let ei = qEcho q
-  e <- peekElemOff (sEcho s) ei
-  pokeElemOff (sEcho s) ei (wet + e * 0.42)
+  e <- readArray (sEcho s) ei
+  writeArray (sEcho s) ei (wet + e * 0.42)
   writeIORef (sSeq s) $! q {qEcho = (ei + 1) `rem` echoLen}
   let !x = dry + e * 0.5
       !y = x / (1 + abs x * 0.6) -- soft clip
-  pokeElemOff out i (fromIntegral (trunc (min (max y (-0.98)) 0.98 * 30000)))
+  writeArray out i (fromIntegral (trunc (min (max y (-0.98)) 0.98 * 30000)))
   where
     voice v = do
-      let p = sV s `plusPtr` (v * voiceFields * 4) :: Ptr Float
-          w = sWave s `plusPtr` (v * 8) :: Ptr Word32
-      amp <- peekElemOff p 3
+      let part k = readArray (sVoice s) (slotOf v k)
+          keep k = writeArray (sVoice s) (slotOf v k)
+      amp <- part Level
       if amp <= 0.0004
         then pure 0
         else do
-          ph0 <- peekElemOff p 0
-          step <- peekElemOff p 1
-          slide <- peekElemOff p 2
-          dec <- peekElemOff p 4
-          lp <- peekElemOff p 5
-          st0 <- peekElemOff p 6
-          wave <- peekElemOff w 0
-          nz0 <- peekElemOff w 1
+          ph0 <- part Phase
+          step <- part Step
+          slide <- part Slide
+          dec <- part Decay
+          lp <- part Filter
+          st0 <- part Filtered
+          wave <- toEnum <$> readArray (sWave s) v
+          nz0 <- readArray (sNoise s) v
           let !ph1 = ph0 + step
               !wrapped = ph1 >= 1
               !ph = if wrapped then ph1 - i2f (floorI ph1) else ph1
               !nz = if wrapped then nz0 * 1664525 + 1013904223 else nz0
               !o = case wave of
-                0 -> if ph < 0.5 then 1 else -1
-                1 -> ph * 2 - 1
-                2 -> abs (ph * 4 - 2) - 1
-                _ -> i2f (fromIntegral ((nz `unsafeShiftR` 16) .&. 0xffff)) / 32768 - 1
+                Square -> if ph < 0.5 then 1 else -1
+                Saw -> ph * 2 - 1
+                Triangle -> abs (ph * 4 - 2) - 1
+                Noise -> i2f (fromIntegral ((nz `shiftR` 16) .&. 0xffff)) / 32768 - 1
               !st = st0 + (o - st0) * lp
-          pokeElemOff p 0 ph
-          pokeElemOff p 6 st
-          pokeElemOff p 3 (amp * dec)
-          pokeElemOff p 1 (step * slide)
-          pokeElemOff w 1 nz
+          keep Phase ph
+          keep Filtered st
+          keep Level (amp * dec)
+          keep Step (step * slide)
+          writeArray (sNoise s) v nz
           pure $! st * amp

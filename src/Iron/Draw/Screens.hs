@@ -1,41 +1,31 @@
 -- | Every screen of the campaign, drawn and handled in immediate mode.
-module Iron.Screens (View (..), Screen, runScreen, drawScreen) where
+module Iron.Draw.Screens (View (..), drawScreen) where
 
 import Control.Monad
-import Control.Monad.Except
 import Control.Monad.State.Strict
-import Data.Array.Base (unsafeAt)
+import Data.Array.Unboxed ((!))
 import Data.Bits
 import Data.Foldable
+import Data.Maybe
 import qualified Data.Sequence as Seq
-import Iron.Air
-import Iron.Art
-import Iron.Canvas
-import Iron.Data
-import Iron.Game
-import Iron.Model
-import Iron.Rng
-import Iron.Tac
-import Iron.TacView
-import Iron.Types
+import Iron.Base.Color
+import Iron.Base.Maths
+import Iron.Base.Rng
+import Iron.Draw.AirView
+import Iron.Draw.Art
+import Iron.Draw.Canvas
+import Iron.Draw.Model
+import Iron.Draw.Screen
+import Iron.Draw.TacView
+import Iron.Rules.Air
+import Iron.Rules.Data
+import Iron.Rules.Game
+import Iron.Rules.Input
+import Iron.Rules.Tac
+import Iron.Rules.Types
 
 -- | What a screen draws with and reads from.
 data View = View {vArt :: !Art, vC :: !Canvas, vIn :: !Input}
-
--- | A screen may leave early with 'done' once a click has changed what is showing.
-type Screen = ExceptT () (StateT Game IO)
-
-runScreen :: Screen () -> Game -> IO Game
-runScreen s = execStateT (runExceptT s)
-
-done :: Screen a
-done = throwError ()
-
-draw :: IO a -> Screen a
-draw = liftIO
-
-campaign :: Campaign a -> Screen a
-campaign m = state (runState m)
 
 -- | A button that runs an action when it is clicked.
 onButton :: View -> Int -> Int -> Int -> Int -> String -> Bool -> Screen () -> Screen ()
@@ -68,13 +58,13 @@ backdrop v = do
   t <- gets gT
   let m = artMap (vArt v)
       w = sprW m
-  draw $ range 0 screenH $ \y -> do
+  draw $ plot (vC v) $ \y ->
     let !ry = (y * 5 `quot` 7) * w
-    range 0 screenW $ \x -> do
-      -- drift there and back so the island never shows a seam
-      let !u = (x * 5 `quot` 8 + t `quot` 12) `rem` (w * 2)
-          !p = unsafeAt (sprPx m) (ry + if u < w then u else w * 2 - 1 - u)
-      pokePx (vC v) (y * screenW + x) (mix (p .&. 0xffffff) 0x060a10 176)
+     in \x ->
+          -- drift there and back so the island never shows a seam
+          let !u = (x * 5 `quot` 8 + t `quot` 12) `rem` (w * 2)
+              !p = (sprPx m) ! (ry + if u < w then u else w * 2 - 1 - u)
+           in mix (p .&. 0xffffff) 0x060a10 176
 
 header :: View -> Screen ()
 header v = do
@@ -123,11 +113,11 @@ titleScreen v = do
     glow c 116 (249 - bob) 9 0x3070ff
     bigC c 320 44 "IRON MERIDIAN" 6 0xfff0b0 0xb04010
     textC c 320 98 "Fly the assault. Fight the ground war. Take back the island." 0xffffff
-    forM_ [0 .. 4] $ \k -> blit c (manSprite art 0 Stand (k * 3 `rem` 8)) (180 + k * 56) 128
+    forM_ [0 .. 4] $ \k -> blit c (manSprite art OurSide Stand (toEnum (k * 3 `rem` 8))) (180 + k * 56) 128
     panel c 220 176 200 136
-  onButton v 236 188 168 18 "NEW CAMPAIGN - EASY" True (startCampaign 0)
-  onButton v 236 210 168 18 "NEW CAMPAIGN - NORMAL" True (startCampaign 1)
-  onButton v 236 232 168 18 "NEW CAMPAIGN - HARD" True (startCampaign 2)
+  onButton v 236 188 168 18 "NEW CAMPAIGN - EASY" True (startCampaign Easy)
+  onButton v 236 210 168 18 "NEW CAMPAIGN - NORMAL" True (startCampaign Normal)
+  onButton v 236 232 168 18 "NEW CAMPAIGN - HARD" True (startCampaign Hard)
   onButton v 236 258 168 18 "CONTINUE" (gHasSave g) $ modify' $ \h -> h {gWantLoad = True}
   onButton v 236 284 80 18 "HOW TO PLAY" True (manual MTitle)
   onButton v 324 284 80 18 "QUIT" True $ modify' $ \h -> h {gQuit = True}
@@ -167,23 +157,23 @@ helpScreen v = do
   orKey v (hit (vIn v) kEsc) 540 322 70 16 "BACK" True $ modify' $ \h -> h {gMode = gBack h}
 
 -- | A little picture of what a sector holds.
-icon :: Canvas -> Char -> Int -> Int -> IO ()
+icon :: Canvas -> SectorKind -> Int -> Int -> Paint ()
 icon c k x y = case k of
-  't' -> houses 0xb04830
-  'H' -> houses 0x4080d0
-  'm' -> do
+  Town -> houses 0xb04830
+  Beachhead -> houses 0x4080d0
+  Mine -> do
     forM_ [0 .. 5] $ \n -> rect c (x - n) (y - 5 + n) (n * 2 + 1) 1 0x605850
     rect c (x - 2) (y - 2) 5 3 0x101010
     dot c (x + 4) y 0xffe040
     dot c (x - 4) y 0xffe040
-  'a' -> do
+  Airfield -> do
     rect c (x - 11) (y - 3) 23 6 0x505050
     forM_ [0 .. 3] $ \n -> rect c (x - 9 + n * 6) y 3 1 0xffffff
-  's' -> do
+  MissileSite -> do
     rect c (x - 5) (y + 1) 11 3 0x505840
     forM_ [0 .. 2] $ \n -> line c (x - 4 + n * 3) y (x + n * 3) (y - 6) 0xf0f0f0
     dot c (x + 6) (y - 6) 0xff3020
-  'C' -> do
+  Capital -> do
     rect c (x - 9) (y - 5) 19 9 0xd8c8a0
     forM_ [0 .. 4] $ \n -> rect c (x - 9 + n * 4) (y - 8) 3 3 0xd8c8a0
     rect c (x - 2) (y - 1) 5 5 0x40302a
@@ -205,7 +195,7 @@ mapScreen :: View -> Screen ()
 mapScreen v = do
   let c = vC v
       i = vIn v
-      corner s = (mapX + s `rem` 8 * sectW, mapY + s `quot` 8 * sectH)
+      corner s = let (x, y) = sectorXY s in (mapX + x * sectW, mapY + y * sectH)
       box s inset col = let (x, y) = corner s in frame c (x + inset) (y + inset) (sectW - inset * 2) (sectH - inset * 2) col
   draw $ rect c 0 0 screenW screenH 0x10161c
   header v
@@ -214,7 +204,7 @@ mapScreen v = do
   when (isNight (gHour g0)) $ draw $ rectMix c mapX mapY 416 276 0x081030 90
   let team = squad g0 (gSel g0)
       near = if null team then [] else neighbours (gSel g0)
-  forM_ (filter ((/= '~') . sectorKind) sectors) $ \s -> do
+  forM_ (filter ((/= Sea) . sectorKind) sectors) $ \s -> do
     g <- get
     let (x, y) = corner s
         q = sector g s
@@ -238,17 +228,17 @@ mapScreen v = do
       when (iClick i) $ do
         sfx SfxClick
         modify' $ \h ->
-          if (s `elem` near || canLift h (gSel h) s) && not (null team) && gPick h /= s
-            then h {gPick = s}
-            else h {gSel = s, gPick = -1}
+          if (s `elem` near || canLift h (gSel h) s) && not (null team) && gPick h /= Just s
+            then h {gPick = Just s}
+            else h {gSel = s, gPick = Nothing}
   g <- get
   let sel = gSel g
-      to = gPick g
+      goal = gPick g
       (bx, by) = corner sel
   draw $ do
     box sel 0 0xffffff
     box sel 1 0x80ff80
-    when (to >= 0) $ do
+    forM_ goal $ \to -> do
       let (px, py) = corner to
       box to 0 0xffc040
       box to 1 0xffc040
@@ -259,7 +249,7 @@ mapScreen v = do
         latest = length notes
     forM_ (zip [1 ..] notes) $ \(n, s) -> text c (mapX + 6) (294 + n * 10) s (if n == latest then 0xffffff else dim)
   -- sector card
-  let s = if to >= 0 then to else sel
+  let s = fromMaybe sel goal
       q = sector g s
       sam = samCover g s
       danger = "Air threat " ++ show (threat g s)
@@ -275,15 +265,14 @@ mapScreen v = do
       else do
         text c (x + 8) 66 (if sSeen q then "Garrison about " ++ show (sFoes q) else "Garrison unknown") 0xff9080
         text c (x + 8) 78 (if sam > 0 then danger ++ " (SAM cover!)" else danger) (if sam > 0 then 0xffb040 else pale)
-  if to >= 0
-    then
-      if to `elem` near
-        then orKey v (hit i kEnter) (x + 8) 91 190 16 (if sOurs q then "MARCH HERE (3 HOURS)" else "ATTACK THIS SECTOR") True $ do
-          modify' $ \h -> h {gPick = -1}
+  case goal of
+    Just to
+      | to `elem` near -> orKey v (hit i kEnter) (x + 8) 91 190 16 (if sOurs q then "MARCH HERE (3 HOURS)" else "ATTACK THIS SECTOR") True $ do
+          modify' $ \h -> h {gPick = Nothing}
           campaign (march sel to)
           done
-        else onButton v (x + 8) 91 190 16 "AIRLIFT $300 (1 HOUR)" (gCash g >= 300) $ campaign (airlift sel to) >> done
-    else unless (null team) $ draw $ text c (x + 8) 95 "Pick a flashing sector to move." dim
+      | otherwise -> onButton v (x + 8) 91 190 16 "AIRLIFT $300 (1 HOUR)" (gCash g >= 300) $ campaign (airlift sel to) >> done
+    Nothing -> unless (null team) $ draw $ text c (x + 8) 95 "Pick a flashing sector to move." dim
   -- squad card
   draw $ do
     panel c x 116 206 126
@@ -298,11 +287,11 @@ mapScreen v = do
       void $ wrapText c (x + 8) 136 190 "You have no soldiers. Hire some first: two or three are enough for the nearest sectors." 0xffb040
     -- orders
     panel c x 246 206 110
-  let leave pick mode = modify' (\h -> h {gPick = pick, gMode = mode}) >> done
+  let leave mode = modify' (\h -> h {gPick = Nothing, gFile = MercId 0, gMode = mode}) >> done
       left = x + 8
       right = x + 106
-  orKey v (hit i (letter 'H')) left 252 92 18 "HIRE" True (leave 0 MHire)
-  onButton v right 252 92 18 "ARMORY" (teamSize g > 0) (leave (-1) MArmory)
+  orKey v (hit i (letter 'H')) left 252 92 18 "HIRE" True (leave MHire)
+  onButton v right 252 92 18 "ARMORY" (teamSize g > 0) (leave MArmory)
   onButton v left 273 92 18 "HANGAR" True (setMode MHangar)
   onButton v right 273 92 18 ("MILITIA " ++ money militiaCost) (canTrain g sel) $ campaign (train sel) >> done
   onButton v left 294 92 18 "REST 6 HOURS" True $ campaign (pass 6) >> done
@@ -317,7 +306,7 @@ mapScreen v = do
   draw $ text c (x + 8) 341 ("Gunship hull " ++ show hull ++ "%") (if hull < 50 then 0xff8060 else dim)
 
 backToMap :: Screen ()
-backToMap = modify' $ \h -> h {gMode = MMap, gPick = -1}
+backToMap = modify' $ \h -> h {gMode = MMap, gPick = Nothing}
 
 -- Hiring and equipment --------------------------------------------------------
 
@@ -332,10 +321,10 @@ hireScreen v = do
     panel c 8 24 372 328
     text c 18 30 "SOLDIERS FOR HIRE" amber
     textR c 370 30 ("Team " ++ show (teamSize g0) ++ "/8") pale
-  forM_ mercIds $ \m -> do
+  forM_ (zip [0 ..] mercIds) $ \(k, m) -> do
     g <- get
-    let x = 16 + m `rem` 3 * 120
-        y = 42 + m `quot` 3 * 76
+    let x = 16 + k `rem` 3 * 120
+        y = 42 + k `quot` 3 * 76
         d = merc g m
         hot = inside i x y 116 72
         (status, col) = case mState d of
@@ -344,18 +333,18 @@ hireScreen v = do
           ForHire -> (money (pay m) ++ "/day", 0xa0ff90)
     draw $ do
       panel c x y 116 72
-      if gPick g == m then frame c x y 116 72 0xffc040 else when hot (frame c x y 116 72 0xffffff)
-      blit c (manSprite (vArt v) 0 (if mState d == Killed then Dead else Stand) 2) (x + 4) (y + 16)
+      if gFile g == m then frame c x y 116 72 0xffc040 else when hot (frame c x y 116 72 0xffffff)
+      blit c (manSprite (vArt v) OurSide (if mState d == Killed then Dead else Stand) South) (x + 4) (y + 16)
       text c (x + 6) (y + 5) (nick m) 0xffffff
       textR c (x + 110) (y + 5) ('L' : show (mLvl d)) amber
       forM_ (zip [20, 30 ..] [("HP  ", mMaxHp d), ("AGI ", mAgi d), ("MRK ", mMrk d), ("MED ", mMed d)]) $ \(dy, (s, n)) ->
         text c (x + 44) (y + dy) (s ++ show n) pale
       text c (x + 6) (y + 61) status col
     when (hot && iClick i) $ do
-      modify' $ \h -> h {gPick = m}
+      modify' $ \h -> h {gFile = m}
       sfx SfxClick
   g <- get
-  let m = iclamp (gPick g) 0 (mercCount - 1)
+  let m = gFile g
       d = merc g m
       fee = pay m * 3
   draw $ do
@@ -385,14 +374,14 @@ armoryScreen v = do
   header v
   team <- gets $ \g -> [m | m <- mercIds, mState (merc g m) == Hired]
   when (null team) $ setMode MMap >> done
-  modify' $ \g -> if gPick g `elem` team then g else g {gPick = head team}
+  modify' $ \g -> if gFile g `elem` team then g else g {gFile = head team}
   draw $ panel c 8 24 150 328 >> text c 18 30 "TEAM" amber
   forM_ (zip [42, 68 ..] team) $ \(y, m) -> do
     g <- get
-    clicked <- draw $ tab c i 14 y 138 23 (nick m ++ " (" ++ gridName (mSec (merc g m)) ++ ")") (gPick g == m)
-    when clicked $ put g {gPick = m}
+    clicked <- draw $ tab c i 14 y 138 23 (nick m ++ " (" ++ gridName (mSec (merc g m)) ++ ")") (gFile g == m)
+    when clicked $ put g {gFile = m}
   g0 <- get
-  let m = gPick g0
+  let m = gFile g0
       d = merc g0 m
       supply y name have most cost add = do
         g <- get
@@ -402,26 +391,25 @@ armoryScreen v = do
     panel c 164 24 300 328
     text c 174 30 "WEAPONS" amber
     text c 268 30 "DMG RNG  AP MAG" dim
-  forM_ [0 .. weaponCount - 1] $ \w -> do
+  forM_ (zip [44, 81 ..] every) $ \(y, w) -> do
     g <- get
-    let y = 44 + w * 37
-        q = weapon w
-        stock = Seq.index (gGuns g) w
+    let q = weapon w
+        have = spare g w
         inHand = mWpn d == w
     draw $ do
       rectMix c 170 y 288 34 (if inHand then 0x806020 else 0) 90
       text c 176 (y + 4) (wName q) 0xffffff
       forM_ [(268, wDmg q), (292, wRange q), (320, wAp q), (340, wMag q)] $ \(x, n) -> text c x (y + 4) (show n) pale
       text c 176 (y + 18) (if inHand then "In hand" else if wBurst q > 0 then "Burst " ++ show (wBurst q) else "Single shot") dim
-      text c 268 (y + 18) ("Stock " ++ show stock) (if stock > 0 then 0x80ff80 else dim)
+      text c 268 (y + 18) ("Stock " ++ show have) (if have > 0 then 0x80ff80 else dim)
     onButton v 366 (y + 3) 88 13 ("BUY " ++ money (wPrice q)) (gCash g >= wPrice q) $
-      buy (wPrice q) $ modify' $ \h -> h {gGuns = adjustS (+ 1) w (gGuns h)}
-    ready <- gets ((> 0) . (`Seq.index` w) . gGuns)
+      buy (wPrice q) (stock 1 w)
+    ready <- gets ((> 0) . (`spare` w))
     onButton v 366 (y + 18) 88 13 "EQUIP" (ready && not inHand) (equip m w)
   draw $ do
     panel c 470 24 162 328
     text c 480 30 (dName (mercDef m)) amber
-    blit c (manSprite (vArt v) 0 Stand 2) 476 42
+    blit c (manSprite (vArt v) OurSide Stand South) 476 42
     text c 520 48 ("HP " ++ show (mHp d) ++ "/" ++ show (mMaxHp d)) pale
     text c 520 60 ("MRK " ++ show (mMrk d)) pale
     text c 520 72 ("Level " ++ show (mLvl d)) pale
@@ -458,7 +446,7 @@ hangarScreen v = do
       when (q /= 0) $ dot c (57 + x) (52 + y) (q .&. 0xffffff)
     text c 18 176 "Hull" dim
     bar c 70 176 126 8 (pHull p) 100 (if pHull p < 50 then 0xe04030 else 0xd08030)
-    forM_ [(192, "Gun", gName (gun (pGun p))), (206, "Power", "Level " ++ show (pGunLv p)), (220, "Pods", podName (pPod p)), (234, "Bombs", show (pBombs p) ++ "/5")] $
+    forM_ [(192, "Gun", gName (gun (pGun p))), (206, "Power", "Level " ++ show (pGunLv p)), (220, "Pods", podName (podDef (pPod p))), (234, "Bombs", show (pBombs p) ++ "/5")] $
       \(y, s, val) -> text c 18 y s dim >> text c 70 y val 0xffffff
   sell 18 254 180 18 (if fix > 0 then "REPAIR HULL " ++ money fix else "HULL IS SOUND") (fix > 0) fix $ onShip (\q -> q {pHull = 100})
   sell 18 276 180 18 "BUY BOMB $350" (pBombs p < 5) 350 $ onShip (\q -> q {pBombs = pBombs q + 1})
@@ -472,28 +460,26 @@ hangarScreen v = do
         if fitted
           then draw $ textR c 410 (y + 10) "FITTED" 0x80ff80
           else sell 338 (y + 6) 74 16 (if price == 0 then "FIT FREE" else "FIT " ++ money price) True price (onShip set)
-  forM_ [0 .. 4] $ \k -> shelf (42 + k * 32) (gName (gun k)) (gNote (gun k)) (pGun p == k) (gPrice (gun k)) (\q -> q {pGun = k})
+  forM_ (zip [42, 74 ..] every) $ \(y, k) -> shelf y (gName (gun k)) (gNote (gun k)) (pGun p == k) (gPrice (gun k)) (\q -> q {pGun = k})
   draw $ text c 226 208 "SIDEKICKS" amber
-  forM_ [1 .. 3] $ \k -> do
-    let (name, note, price) = podDef k
-    shelf (220 + (k - 1) * 32) name note (pPod p == k) price (\q -> q {pPod = k})
+  forM_ (zip [220, 252 ..] [TwinMiniguns, HomingDarts, PlasmaOrbs]) $ \(y, k) -> do
+    let d = podDef k
+    shelf y (podName d) (podNote d) (pPod p == k) (podPrice d) (\q -> q {pPod = k})
   draw $ panel c 430 24 202 328 >> text c 440 30 "SYSTEMS" amber
-  forM_
-    (zip [0 ..]
-      [ ("Gun power", "More and stronger shots", pGunLv p, \q -> q {pGunLv = pGunLv q + 1})
-      , ("Shield", "Absorbs more, returns fast", pShield p, \q -> q {pShield = pShield q + 1})
-      , ("Generator", "Keeps heavy guns firing", pGen p, \q -> q {pGen = pGen q + 1})
-      , ("Armor plate", "Hull strength", pArmor p, \q -> q {pArmor = pArmor q + 1})
-      ])
-    $ \(k, (name, note, lv, raise)) -> do
-      let y = 44 + k * 60
-          cost = upCost k lv
+  forM_ (zip [44, 104 ..] every) $ \(y, k) -> do
+      let (name, note) = case k of
+            GunPower -> ("Gun power", "More and stronger shots")
+            Shielding -> ("Shield", "Absorbs more, returns fast")
+            Generator -> ("Generator", "Keeps heavy guns firing")
+            Plating -> ("Armor plate", "Hull strength")
+          lv = systemLevel k p
+          cost = upgradeCost k lv
       draw $ do
         text c 440 y name 0xffffff
         forM_ [0 .. 4] $ \n -> rect c (530 + n * 18) y 15 7 (if n < lv then 0xffb030 else 0x202830)
         text c 440 (y + 12) note dim
       if lv < 5
-        then sell 440 (y + 24) 182 16 ("UPGRADE " ++ money cost) True cost (onShip raise)
+        then sell 440 (y + 24) 182 16 ("UPGRADE " ++ money cost) True cost (onShip (upgrade k))
         else draw $ text c 440 (y + 28) "MAXIMUM" 0x80ff80
   draw $ void $ wrapText c 440 290 186 "The hull also mends itself slowly while the clock runs. Fitting a gun replaces the old one." dim
 
@@ -524,9 +510,9 @@ briefScreen v = do
     if kind == AirRaid
       then blitC c (ship art SBomber) 320 132 0 0
       else do
-        forM_ [0 .. team - 1] $ \n -> blit c (manSprite art 0 Stand 0) (120 + n * 26) 112
+        forM_ [0 .. team - 1] $ \n -> blit c (manSprite art OurSide Stand East) (120 + n * 26) 112
         text c 120 152 (show team ++ " soldiers") 0x90ff90
-        forM_ [0 .. min (if known then oFoes o else 3) 9 - 1] $ \n -> blit c (manSprite art 1 Stand 4) (486 - n * 20) 112
+        forM_ [0 .. min (if known then oFoes o else 3) 9 - 1] $ \n -> blit c (manSprite art RegimeSide Stand West) (486 - n * 20) 112
         textR c 520 152 (if known then "about " ++ show (oFoes o) ++ " hostiles" else "strength unknown") 0xff9080
   case kind of
     Assault -> do
@@ -611,23 +597,22 @@ groundScreen v = do
     when (tMsgT t > 0) $ textC c 400 4 (tMsg t) 0xffffff
     textR c 634 4 ("Hostiles " ++ show (foesLeft t)) 0xff9080
     panel c 0 298 screenW 62
-  forM_ (zip [4, 50 ..] [(k, u) | (k, u) <- zip [0 ..] (unitList t), uTeam u == Mercs]) $ \(x, (k, u)) -> do
+  forM_ (zip [4, 50 ..] [(k, u) | (k, u) <- indexed t, uTeam u == Mercs]) $ \(x, (k, u)) -> do
     sel <- gets (tSel . gTac)
-    let on = sel == k
+    let on = sel == Just k
     draw $ do
       rect c x 302 44 54 (if on then 0x4a4a20 else 0x141c22)
       frame c x 302 44 54 (if on then 0xffd050 else 0x33424e)
-      blit (clip c (x + 1) 303 42 30) (manSprite art 0 (if uAlive u then Stand else Dead) 1) (x + 4) 306
-      text c (x + 3) 334 (nick (uMerc u)) (if uAlive u then 0xffffff else 0xa04030)
+      blit (clip c (x + 1) 303 42 30) (manSprite art OurSide (if uAlive u then Stand else Dead) SouthEast) (x + 4) 306
+      text c (x + 3) 334 (foldMap nick (uMerc u)) (if uAlive u then 0xffffff else 0xa04030)
       bar c (x + 3) 344 38 5 (uHp u) (uMaxHp u) (if uHp u * 2 < uMaxHp u then 0xe04030 else 0x50c040)
       bar c (x + 3) 350 38 4 (uAp u) (maxAp u) 0x4090e0
     when (inside i x 302 44 54 && iClick i && uAlive u && tTurn t == Mercs) $ onTac (selectUnit k)
-  sel <- gets (tSel . gTac)
-  when (sel >= 0) $ commands v sel
+  gets (tSel . gTac) >>= mapM_ (commands v)
   after <- gets gTac
   when (tDone after /= Fighting && tDoneT after > 110) $ campaign finishGround
 
-commands :: View -> Int -> Screen ()
+commands :: View -> UnitId -> Screen ()
 commands v k = do
   g <- get
   let c = vC v
@@ -636,7 +621,9 @@ commands v k = do
       u = unit t k
       w = weapon (uWpn u)
       x = 376
-      on = tTurn t == Mercs && tDone t == Fighting && tMover t < 0 && tWait t == 0
+      on = tTurn t == Mercs && tDone t == Fighting && tMover t == Nothing && tWait t == 0
+      aim = tAim t
+      setAim a = modify' $ \s -> s {tAim = a}
       cmd dx y wide label able act = onButton v (x + dx) y wide 14 label (on && able) (onTac act)
       toggle dx label act = do
         clicked <- draw $ tab c i (x + dx) 328 62 14 label (tAct t == act)
@@ -644,9 +631,9 @@ commands v k = do
   draw $ do
     text c x 302 (wName w ++ "  " ++ show (uAmmo u) ++ "/" ++ show (wMag w)) (if uAmmo u == 0 then 0xff5040 else 0xffffff)
     textR c 634 302 ("AP " ++ show (uAp u) ++ "  HP " ++ show (uHp u)) 0x90c0ff
-  cmd 0 313 50 ("AIM +" ++ show (tAim t)) True $ modify' $ \s -> s {tAim = (tAim s + 1) `rem` 4}
-  cmd 52 313 50 (["BODY", "HEAD", "LEGS"] !! tZone t) True $ modify' $ \s -> s {tZone = (tZone s + 1) `rem` 3}
-  cmd 104 313 50 (if tBurst t then "BURST" else "SINGLE") (wBurst w > 0) $ modify' $ \s -> s {tBurst = not (tBurst s)}
+  cmd 0 313 50 ("AIM +" ++ show (aimExtra aim)) True $ setAim aim {aimExtra = (aimExtra aim + 1) `rem` 4}
+  cmd 52 313 50 (case aimZone aim of Body -> "BODY"; Head -> "HEAD"; Legs -> "LEGS") True $ setAim aim {aimZone = next (aimZone aim)}
+  cmd 104 313 50 (if aimBurst aim then "BURST" else "SINGLE") (wBurst w > 0) $ setAim aim {aimBurst = not (aimBurst aim)}
   cmd 156 313 50 (if uCrouch u then "STAND" else "CROUCH") True (stance k)
   cmd 208 313 50 "RELOAD" (uAmmo u < wMag w) (void (reload k))
   toggle 0 ("GRENADE " ++ show (uGren u)) Grenade
