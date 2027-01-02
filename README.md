@@ -36,7 +36,7 @@ in Haskell.
 | <img src="media/ground-battle.png" alt="Soldiers in a firefight between the houses of a town"> | <img src="media/grenade.png" alt="A grenade exploding among sandbags in the desert"> |
 | **Fight on the ground.** Cover, line of sight, aimed shots and interrupts. | **Blow a way through.** Grenades flatten cover and scenery. |
 
-The trailer and the screenshots are real gameplay, recorded while the game's playtest bot was playing.
+The trailer and the screenshots are the real game, recorded in its own [playtest mode](#settings-for-playtests).
 
 ## Starting the game
 
