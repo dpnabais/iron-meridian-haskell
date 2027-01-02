@@ -1,11 +1,42 @@
-# Iron Meridian, the Haskell version
+<div align="center">
 
-The same game as [Iron Meridian](https://github.com/dpnabais/iron-meridian), rewritten completely in Haskell. A campaign in the spirit of two
-90s classics: the vertical shoot 'em up *Tyrian* and the strategy and turn-based tactics of *Jagged
-Alliance 2*. All code, art, music and names are original.
+# Iron Meridian
+
+**Fly the assault. Fight the ground war. Take back the island.**
+
+A strategy map, turn-based tactics and a shoot 'em up in one campaign, written entirely in Haskell.
+
+<a href="media/trailer.mp4"><img src="media/preview.webp" width="800" alt="Moving preview of the trailer: planning on the map, a gunship fighting a boss, and soldiers in a turn-based battle"></a>
+
+**[▶ Watch the trailer with sound](media/trailer.mp4)** (41 seconds)
+
+**[Download for macOS, Windows or Linux](https://github.com/dpnabais/iron-meridian-haskell/releases/latest)** ·
+[How to play](#how-a-turn-of-the-war-goes) ·
+[The code](#the-code) ·
+[Discussions](https://github.com/dpnabais/iron-meridian-haskell/discussions)
+
+</div>
 
 You land on the island of Meridia with a gunship and some cash. Hire soldiers, take sectors, earn
 income, train militia, survive counter-attacks and air raids, and capture the Citadel in the east.
+
+It is a campaign in the spirit of two 90s classics: the vertical shoot 'em up *Tyrian* and the strategy
+and turn-based tactics of *Jagged Alliance 2*. All code, art, music and names are original. This is the
+same game as the first [Iron Meridian](https://github.com/dpnabais/iron-meridian), rewritten completely
+in Haskell.
+
+## Screenshots
+
+| | |
+|:---:|:---:|
+| <img src="media/strategy-map.png" alt="Strategy map of the island with liberated sectors in green"> | <img src="media/hiring.png" alt="Hiring screen with twelve soldiers and their skills"> |
+| **Plan the campaign.** Take sectors, earn income, train militia. | **Hire a team.** Twelve soldiers, each with their own skills and price. |
+| <img src="media/air-assault.png" alt="The gunship dodging an assault carrier's bullets over islands"> | <img src="media/boss.png" alt="An assault carrier filling the screen with bullets over a desert"> |
+| **Fly the assault.** Break through the air defences in your gunship. | **Beat the boss.** Win the air, and a third of the garrison is gone. |
+| <img src="media/ground-battle.png" alt="Soldiers in a firefight between the houses of a town"> | <img src="media/grenade.png" alt="A grenade exploding among sandbags in the desert"> |
+| **Fight on the ground.** Cover, line of sight, aimed shots and interrupts. | **Blow a way through.** Grenades flatten cover and scenery. |
+
+The trailer and the screenshots are real gameplay, recorded while the game's playtest bot was playing.
 
 ## Starting the game
 
@@ -112,7 +143,8 @@ There is no networking code. A normal game writes one file, its save, in the usu
 data. On Linux, sound goes to the default ALSA device, which PipeWire and PulseAudio desktops route to
 their own mixer.
 
-The art is modelled by `Iron.Draw.Art` when the game starts. The only image files are the app icon.
+The art is modelled by `Iron.Draw.Art` when the game starts. The only image file the game's packages use is
+the app icon; the pictures in `media` are only for this page.
 
 The same seed and input always give the same game, and this version draws exactly the same frames as the
 original.
