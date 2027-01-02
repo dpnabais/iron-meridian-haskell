@@ -6,9 +6,9 @@
 
 A strategy map, turn-based tactics and a shoot 'em up in one campaign, written entirely in Haskell.
 
-<a href="media/trailer.mp4"><img src="media/preview.webp" width="800" alt="Moving preview of the trailer: planning on the map, a gunship fighting a boss, and soldiers in a turn-based battle"></a>
+<img src="media/preview.webp" width="800" alt="Moving preview of the trailer: planning on the map, a gunship fighting a boss, and soldiers in a turn-based battle">
 
-**[▶ Watch the trailer with sound](media/trailer.mp4)** (41 seconds)
+[Download the full trailer with sound](https://github.com/dpnabais/iron-meridian-haskell/raw/main/media/trailer.mp4) (41 seconds, 7.6 MB)
 
 **[Download for macOS, Windows or Linux](https://github.com/dpnabais/iron-meridian-haskell/releases/latest)** ·
 [How to play](#how-a-turn-of-the-war-goes) ·
